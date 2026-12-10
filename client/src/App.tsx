@@ -10,7 +10,9 @@ import {
   ArrowLeftRight,
   ClipboardList,
   ShoppingCart,
+  Cpu,
 } from "lucide-react";
+ import AssetsCenterPage from "./pages/AssetsCenterPage";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { apiFetch } from "./lib/api";
 import LoginPage from "./pages/LoginPage";
@@ -27,6 +29,7 @@ import AccountPage from "./pages/AccountPage";
 type Tab =
   | "home"
   | "catalogue"
+  | "assets"
   | "requests"
   | "procurement"
   | "ledger"
@@ -99,6 +102,7 @@ function Workspace() {
           <nav style={{ display: "grid", gap: 6 }}>
             <NavBtn active={tab === "home"} onClick={() => setTab("home")} icon={<LayoutDashboard size={16} />} label="Overview" />
             <NavBtn active={tab === "catalogue"} onClick={() => setTab("catalogue")} icon={<Package size={16} />} label="Catalogue" />
+            <NavBtn active={tab === "assets"} onClick={() => setTab("assets")} icon={<Cpu size={16} />} label="Assets & Barcodes" />
             <NavBtn
               active={tab === "requests"}
               onClick={() => setTab("requests")}
@@ -140,6 +144,7 @@ function Workspace() {
       <main style={{ flex: 1, padding: 28, background: "#fff" }}>
         {tab === "home" && <DashboardPage onNavigate={(t: Tab) => setTab(t)} />} 
         {tab === "catalogue" && <CataloguePage />}
+        {tab === "assets" && <AssetsCenterPage />}
         {tab === "requests" && <RequestsPage />}
         {tab === "procurement" && canSeeProcurement && <ProcurementPage />}
         {tab === "ledger" && canSeeLedger && <StockLedgerPage />}

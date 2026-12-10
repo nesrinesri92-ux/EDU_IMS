@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
@@ -15,31 +18,16 @@ import requestRoutes from "./routes/requests.routes.js";
 import supplierRoutes from "./routes/suppliers.routes.js";
 import procurementRoutes from "./routes/procurement.routes.js";
 import reportRoutes from "./routes/reports.routes.js";
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+
 const app = express();
-app.use(cookieParser());
-app.use("/api/suppliers", supplierRoutes);
-app.use("/api/procurement", procurementRoutes);
-app.use("/api/requests", requestRoutes);
+
+// 1. Core parsers & security MUST come BEFORE all routes
 app.use(helmet());
 app.use(cors({ origin: "http://localhost:5173", credentials: true }));
-
-
 app.use(express.json());
 app.use(cookieParser());
-app.use("/api/auth", authRoutes);
-app.use("/api/org", orgRoutes);
-app.use("/api/users", userRoutes);
-app.use("/api/categories", categoryRoutes);
-app.use("/api/items", itemRoutes);
-app.use("/api/assets", assetRoutes);
-app.use("/api/stock", stockRoutes);
-app.use("/api/requests", requestRoutes);
-app.use("/api/suppliers", supplierRoutes);
-app.use("/api/procurement", procurementRoutes);
-app.use("/api/reports", reportRoutes);
+
+// 2. Health check
 app.get("/api/health", async (_req, res) => {
   try {
     await prisma.$queryRaw`SELECT 1`;
@@ -54,6 +42,7 @@ app.get("/api/health", async (_req, res) => {
   }
 });
 
+// 3. API Routes
 app.use("/api/auth", authRoutes);
 app.use("/api/org", orgRoutes);
 app.use("/api/users", userRoutes);
@@ -61,6 +50,12 @@ app.use("/api/categories", categoryRoutes);
 app.use("/api/items", itemRoutes);
 app.use("/api/assets", assetRoutes);
 app.use("/api/stock", stockRoutes);
+app.use("/api/requests", requestRoutes);
+app.use("/api/suppliers", supplierRoutes);
+app.use("/api/procurement", procurementRoutes);
+app.use("/api/reports", reportRoutes);
+
+// 4. Production frontend serving
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const clientDistPath = path.resolve(__dirname, "../../client/dist");
 
@@ -73,6 +68,8 @@ if (process.env.NODE_ENV === "production" && fs.existsSync(clientDistPath)) {
     next();
   });
 }
+
+// 5. Global error handler MUST be last
 app.use(errorHandler);
 
 export default app;
