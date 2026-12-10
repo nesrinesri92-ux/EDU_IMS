@@ -1,0 +1,41 @@
+const STYLE_MAP: Record<string, { bg: string; fg: string; border: string; label?: string }> = {
+  PENDING_DEPT_HEAD: { bg: "#fef3c7", fg: "#92400e", border: "#fde68a", label: "Pending Dept Head" },
+  PENDING_COLLEGE: { bg: "#fef3c7", fg: "#92400e", border: "#fde68a", label: "Pending College" },
+  PENDING_UNIVERSITY: { bg: "#fef3c7", fg: "#92400e", border: "#fde68a", label: "Pending University" },
+  CHANGES_REQUESTED: { bg: "#ffedd5", fg: "#9a3412", border: "#fed7aa", label: "Changes Requested" },
+  APPROVED_FOR_STORE: { bg: "#dbeafe", fg: "#1e40af", border: "#bfdbfe", label: "Approved for Store" },
+  PARTIALLY_ISSUED: { bg: "#e0e7ff", fg: "#3730a3", border: "#c7d2fe", label: "Partially Issued" },
+  AWAITING_PROCUREMENT: { bg: "#f3e8ff", fg: "#6b21a8", border: "#e9d5ff", label: "Awaiting Procurement" },
+  READY_FOR_ISSUE: { bg: "#cffafe", fg: "#155e75", border: "#a5f3fc", label: "Ready for Issue" },
+  ISSUED_PENDING_CONFIRMATION: { bg: "#dbeafe", fg: "#1e3a8a", border: "#bfdbfe", label: "Confirm Receipt" },
+  COMPLETED: { bg: "#dcfce7", fg: "#166534", border: "#bbf7d0", label: "Completed" },
+  REJECTED: { bg: "#fee2e2", fg: "#991b1b", border: "#fecaca", label: "Rejected" },
+  CANCELLED: { bg: "#f1f5f9", fg: "#475569", border: "#cbd5e1", label: "Cancelled" },
+};
+
+export default function StatusBadge({ status }: { status: string }) {
+  const s = STYLE_MAP[status] ?? {
+    bg: "#f1f5f9",
+    fg: "#334155",
+    border: "#cbd5e1",
+    label: status.replaceAll("_", " "),
+  };
+
+  return (
+    <span
+      style={{
+        display: "inline-block",
+        padding: "3px 10px",
+        borderRadius: 999,
+        fontSize: 11,
+        fontWeight: 700,
+        background: s.bg,
+        color: s.fg,
+        border: `1px solid ${s.border}`,
+        whiteSpace: "nowrap",
+      }}
+    >
+      {s.label ?? status}
+    </span>
+  );
+}

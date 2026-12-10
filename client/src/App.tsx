@@ -11,6 +11,7 @@ import {
   ClipboardList,
   ShoppingCart,
   Cpu,
+  Bell, Clock,
 } from "lucide-react";
  import AssetsCenterPage from "./pages/AssetsCenterPage";
 import { AuthProvider, useAuth } from "./context/AuthContext";
@@ -141,18 +142,70 @@ function Workspace() {
         </button>
       </aside>
 
-      <main style={{ flex: 1, padding: 28, background: "#fff" }}>
-        {tab === "home" && <DashboardPage onNavigate={(t: Tab) => setTab(t)} />} 
-        {tab === "catalogue" && <CataloguePage />}
-        {tab === "assets" && <AssetsCenterPage />}
-        {tab === "requests" && <RequestsPage />}
-        {tab === "procurement" && canSeeProcurement && <ProcurementPage />}
-        {tab === "ledger" && canSeeLedger && <StockLedgerPage />}
-        {tab === "users" && isAdmin && <AdminUsersPage />}
-        {tab === "org" && isAdmin && <AdminOrgPage />}
-        {tab === "audit" && isAdmin && <AuditLogPage />}
-        {tab === "account" && <AccountPage />}
-      </main>
+      <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, background: "#f1f5f9" }}>
+        <header
+          style={{
+            background: "#ffffff",
+            borderBottom: "1px solid #e2e8f0",
+            padding: "12px 28px",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 12,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13, color: "#475569" }}>
+            <strong style={{ color: "#0f172a" }}>
+              {user.department
+                ? `${user.college?.code} • ${user.department.name}`
+                : user.college
+                ? user.college.name
+                : "Central University Administration"}
+            </strong>
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <span
+              title="Shared-PC protection: auto-logs out after 15 minutes of inactivity"
+              style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, color: "#64748b", background: "#f8fafc", padding: "5px 10px", borderRadius: 999, border: "1px solid #e2e8f0" }}
+            >
+              <Clock size={13} /> Auto-Lock: 15m
+            </span>
+
+            <button
+              onClick={() => setTab(reqAlertCount > 0 ? "requests" : procAlertCount > 0 ? "procurement" : "home")}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                background: reqAlertCount + procAlertCount > 0 ? "#fef3c7" : "#f8fafc",
+                borderColor: reqAlertCount + procAlertCount > 0 ? "#fcd34d" : "#e2e8f0",
+                color: reqAlertCount + procAlertCount > 0 ? "#92400e" : "#475569",
+              }}
+            >
+              <Bell size={14} />
+              {reqAlertCount + procAlertCount > 0
+                ? `${reqAlertCount + procAlertCount} Pending Action(s)`
+                : "No Alerts"}
+            </button>
+          </div>
+        </header>
+
+        <main style={{ flex: 1, padding: 28 }}>
+          <div style={{ maxWidth: 1240, margin: "0 auto", background: "#ffffff", borderRadius: 12, padding: 24, border: "1px solid #e2e8f0", boxShadow: "0 1px 4px rgba(15, 23, 42, 0.04)" }}>
+            {tab === "home" && <DashboardPage onNavigate={(t: Tab) => setTab(t)} />}
+            {tab === "catalogue" && <CataloguePage />}
+            {tab === "assets" && <AssetsCenterPage />}
+            {tab === "requests" && <RequestsPage />}
+            {tab === "procurement" && canSeeProcurement && <ProcurementPage />}
+            {tab === "ledger" && canSeeLedger && <StockLedgerPage />}
+            {tab === "users" && isAdmin && <AdminUsersPage />}
+            {tab === "org" && isAdmin && <AdminOrgPage />}
+            {tab === "audit" && isAdmin && <AuditLogPage />}
+            {tab === "account" && <AccountPage />}
+          </div>
+        </main>
+      </div>
     </div>
   );
 }

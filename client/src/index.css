@@ -4,15 +4,115 @@
 
 body {
   margin: 0;
-  font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-  background: #ffffff;
+  font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: #f1f5f9;
   color: #0f172a;
+  -webkit-font-smoothing: antialiased;
 }
+
+:where(h1, h2, h3, h4) {
+  color: #0f172a;
+  letter-spacing: -0.015em;
+}
+
+:where(input, select, textarea) {
+  font-family: inherit;
+  font-size: 14px;
+  color: #0f172a;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 8px 11px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+:where(input, select, textarea):focus {
+  outline: none;
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+}
+
+:where(button) {
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  background: #ffffff;
+  color: #1e293b;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 7px 12px;
+  cursor: pointer;
+  transition: transform 0.08s ease, filter 0.15s ease, background-color 0.15s ease;
+}
+
+:where(button):hover:not(:disabled) {
+  filter: brightness(0.96);
+}
+
+:where(button):active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+:where(button):disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+:where(table) {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+:where(thead tr) {
+  background: #f8fafc;
+}
+
+:where(th) {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #475569;
+  padding: 11px 12px !important;
+  border-bottom: 1px solid #e2e8f0 !important;
+}
+
+:where(td) {
+  padding: 10px 12px !important;
+  border-bottom: 1px solid #f1f5f9 !important;
+  vertical-align: middle;
+}
+
+:where(tbody tr:last-child td) {
+  border-bottom: none !important;
+}
+
+:where(tbody tr:hover) {
+  background: #f8fafc;
+}
+
+:where(code) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  background: #f1f5f9;
+  color: #334155;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid #e2e8f0;
+}
+
 @media print {
-  aside, button, form {
+  aside, header, button, form {
     display: none !important;
   }
-  main {
+  body, main {
+    background: #ffffff !important;
     padding: 0 !important;
   }
 }
