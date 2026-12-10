@@ -1,0 +1,13 @@
+{
+  "name": "university-inventory",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+  "dev": "concurrently -n API,WEB -c blue,green \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
+  "build": "npm --prefix server run typecheck && npm --prefix server test && npm --prefix client run build",
+  "backup": "npm --prefix server run db:backup"
+},
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  }
+}

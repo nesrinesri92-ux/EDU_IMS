@@ -1,0 +1,192 @@
+import { Router } from "express";
+import { z } from "zod";
+import { Role } from "../generated/prisma/client.js";
+import { prisma } from "../lib/prisma.js";
+import { recordAudit } from "../lib/audit.js";
+import { requireAuth, requireRoles } from "../middleware/auth.middleware.js";
+import {
+  cancelPurchaseOrder,
+  createPurchaseOrder,
+  getProcurementShortages,
+  markPurchaseOrderOrdered,
+  receivePurchaseOrderGoods,
+} from "../services/procurement.service.js";
+
+const router = Router();
+router.use(
+  requireAuth,
+  requireRoles(Role.ADMIN, Role.PROCUREMENT, Role.STORE_KEEPER, Role.UNIVERSITY_APPROVER)
+);
+
+router.get("/shortages", async (_req, res, next) => {
+  try {
+    const shortages = await getProcurementShortages();
+    res.json({ shortages });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/orders", async (_req, res, next) => {
+  try {
+    const orders = await prisma.purchaseOrder.findMany({
+      orderBy: { createdAt: "desc" },
+      take: 100,
+      include: {
+        supplier: { select: { id: true, name: true, phone: true } },
+        createdBy: { select: { username: true, fullName: true } },
+        lines: {
+          include: {
+            item: { select: { id: true, sku: true, name: true, type: true, unit: true } },
+            requestLine: {
+              select: { request: { select: { requestNumber: true } } },
+            },
+          },
+        },
+        receipts: {
+          orderBy: { receivedAt: "desc" },
+          include: { receivedBy: { select: { fullName: true } } },
+        },
+      },
+    });
+
+    const mapped = orders.map((o) => ({
+      ...o,
+      totalCost: Number(o.totalCost),
+      lines: o.lines.map((l) => ({ ...l, unitCost: Number(l.unitCost) })),
+    }));
+
+    res.json({ orders: mapped });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const createPoSchema = z.object({
+  supplierId: z.string().min(1),
+  expectedDate: z.string().optional(),
+  notes: z.string().trim().max(300).optional(),
+  submitImmediately: z.boolean().default(true),
+  lines: z
+    .array(
+      z.object({
+        itemId: z.string().min(1),
+        requestLineId: z.string().optional(),
+        quantityOrdered: z.coerce.number().int().min(1),
+        unitCost: z.coerce.number().min(0),
+      })
+    )
+    .min(1),
+});
+
+router.post("/orders", requireRoles(Role.ADMIN, Role.PROCUREMENT), async (req, res, next) => {
+  try {
+    const input = createPoSchema.parse(req.body);
+    const po = await createPurchaseOrder({
+      ...input,
+      createdById: req.user!.id,
+    });
+
+    await recordAudit({
+      actorId: req.user!.id,
+      action: "PO_CREATED",
+      entityType: "PurchaseOrder",
+      entityId: po.id,
+      details: { poNumber: po.poNumber, status: po.status },
+    });
+
+    res.status(201).json({ order: po });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post(
+  "/orders/:id/mark-ordered",
+  requireRoles(Role.ADMIN, Role.PROCUREMENT),
+  async (req, res, next) => {
+    try {
+      const order = await markPurchaseOrderOrdered(String(req.params.id));
+      res.json({ order });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
+  "/orders/:id/cancel",
+  requireRoles(Role.ADMIN, Role.PROCUREMENT),
+  async (req, res, next) => {
+    try {
+      const order = await cancelPurchaseOrder(String(req.params.id));
+
+      await recordAudit({
+        actorId: req.user!.id,
+        action: "PO_CANCELLED",
+        entityType: "PurchaseOrder",
+        entityId: order.id,
+        details: { poNumber: order.poNumber },
+      });
+
+      res.json({ order });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+const receiveSchema = z.object({
+  notes: z.string().trim().max(300).optional(),
+  lines: z
+    .array(
+      z.object({
+        poLineId: z.string().min(1),
+        quantityGood: z.coerce.number().int().min(0),
+        quantityDamaged: z.coerce.number().int().min(0).default(0),
+        assets: z
+          .array(
+            z.object({
+              assetTag: z.string().trim().min(2),
+              serialNumber: z.string().trim().min(2),
+            })
+          )
+          .optional(),
+      })
+    )
+    .min(1),
+});
+
+router.post(
+  "/orders/:id/receive",
+  requireRoles(Role.ADMIN, Role.STORE_KEEPER),
+  async (req, res, next) => {
+    try {
+      const input = receiveSchema.parse(req.body);
+      const result = await receivePurchaseOrderGoods({
+        poId: String(req.params.id),
+        receivedById: req.user!.id,
+        notes: input.notes,
+        lines: input.lines,
+      });
+
+      await recordAudit({
+        actorId: req.user!.id,
+        action: "GOODS_RECEIVED",
+        entityType: "GoodsReceipt",
+        entityId: result.receipt.id,
+        details: {
+          receiptNumber: result.receipt.receiptNumber,
+          poNumber: result.purchaseOrder.poNumber,
+          poStatus: result.purchaseOrder.status,
+        },
+      });
+
+      res.status(201).json(result);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+export default router;

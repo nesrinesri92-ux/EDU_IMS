@@ -1,0 +1,18 @@
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  background: #ffffff;
+  color: #0f172a;
+}
+@media print {
+  aside, button, form {
+    display: none !important;
+  }
+  main {
+    padding: 0 !important;
+  }
+}

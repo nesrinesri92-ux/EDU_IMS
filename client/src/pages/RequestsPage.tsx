@@ -1,0 +1,520 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { Check, X, RotateCcw, Send, PackageCheck, Clock } from "lucide-react";
+import { apiFetch } from "../lib/api";
+import { useAuth } from "../context/AuthContext";
+import type { AssetRecord, ItemRecord } from "../types";
+
+interface RequestLineItem {
+  id: string;
+  itemId: string;
+  quantityRequested: number;
+  quantityIssued: number;
+  quantityProcured: number;
+  estimatedUnitCost: number;
+  item: {
+    id: string;
+    sku: string;
+    name: string;
+    type: "CONSUMABLE" | "ASSET";
+    unit: string;
+    currentStock: number;
+  };
+}
+
+interface ApprovalStepEntry {
+  id: string;
+  level: string;
+  decision: string;
+  comment: string | null;
+  createdAt: string;
+  actor: { username: string; fullName: string; role: string } | null;
+}
+
+interface RequestRecord {
+  id: string;
+  requestNumber: string;
+  purpose: string;
+  status: string;
+  totalEstimatedCost: number;
+  rejectionReason: string | null;
+  submittedAt: string;
+  requesterId: string;
+  requester: { id: string; username: string; fullName: string };
+  college: { code: string; name: string };
+  department: { code: string; name: string };
+  lines: RequestLineItem[];
+  approvalSteps: ApprovalStepEntry[];
+}
+
+export default function RequestsPage() {
+  const { user } = useAuth();
+  const [requests, setRequests] = useState<RequestRecord[]>([]);
+  const [items, setItems] = useState<ItemRecord[]>([]);
+  const [availableAssets, setAvailableAssets] = useState<AssetRecord[]>([]);
+  const [smallMaxCost, setSmallMaxCost] = useState(5000);
+  const [selectedReq, setSelectedReq] = useState<RequestRecord | null>(null);
+  const [selectedAssetsByLine, setSelectedAssetsByLine] = useState<Record<string, string[]>>({});
+  const [onlyMyAction, setOnlyMyAction] = useState(false);
+
+  // Create/Edit Request Builder
+  const [editingRequestId, setEditingRequestId] = useState<string | null>(null);
+  const [purpose, setPurpose] = useState("");
+  const [draftLines, setDraftLines] = useState<Array<{ itemId: string; quantityRequested: number }>>([]);
+  const [pickItemId, setPickItemId] = useState("");
+  const [pickQty, setPickQty] = useState("1");
+
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  const canCreate = user?.role === "STAFF" || user?.role === "DEPT_HEAD";
+  const isStore = user?.role === "STORE_KEEPER" || user?.role === "ADMIN";
+
+  const loadAll = async () => {
+    try {
+      const iRes = await apiFetch<{ items: ItemRecord[] }>("/api/items");
+      setItems(iRes.items);
+      if (iRes.items.length > 0 && !pickItemId) {
+        setPickItemId(iRes.items[0].id);
+      }
+
+      const [rRes, sRes, aRes] = await Promise.all([
+        apiFetch<{ requests: RequestRecord[] }>("/api/requests"),
+        apiFetch<{ smallRequestMaxCost: number }>("/api/requests/settings"),
+        apiFetch<{ assets: AssetRecord[] }>("/api/assets?status=AVAILABLE"),
+      ]);
+
+      setRequests(rRes.requests);
+      setSmallMaxCost(sRes.smallRequestMaxCost);
+      setAvailableAssets(aRes.assets);
+
+      if (selectedReq) {
+        const fresh = rRes.requests.find((r) => r.id === selectedReq.id) ?? null;
+        setSelectedReq(fresh);
+      }
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Failed to load requests data");
+    }
+  };
+
+  useEffect(() => {
+    loadAll();
+  }, []);
+
+  const needsMyAction = (r: RequestRecord): boolean => {
+    if (!user) return false;
+    if (r.status === "PENDING_DEPT_HEAD" && user.role === "DEPT_HEAD") return true;
+    if (r.status === "PENDING_COLLEGE" && user.role === "COLLEGE_APPROVER") return true;
+    if (r.status === "PENDING_UNIVERSITY" && user.role === "UNIVERSITY_APPROVER") return true;
+    if (
+      ["APPROVED_FOR_STORE", "PARTIALLY_ISSUED", "READY_FOR_ISSUE"].includes(r.status) &&
+      isStore
+    ) {
+      return true;
+    }
+    if (r.status === "CHANGES_REQUESTED" && r.requesterId === user.id) return true;
+    if (r.status === "ISSUED_PENDING_CONFIRMATION" && r.requesterId === user.id) return true;
+    return false;
+  };
+
+  const addDraftLine = () => {
+    if (!pickItemId) return;
+    const qty = Number(pickQty);
+    if (qty < 1) return;
+    setDraftLines((prev) => {
+      const exists = prev.find((l) => l.itemId === pickItemId);
+      if (exists) {
+        return prev.map((l) => (l.itemId === pickItemId ? { ...l, quantityRequested: l.quantityRequested + qty } : l));
+      }
+      return [...prev, { itemId: pickItemId, quantityRequested: qty }];
+    });
+  };
+
+  const submitRequestForm = async (e: FormEvent) => {
+    e.preventDefault();
+    setMsg(null);
+    setErr(null);
+    try {
+      if (editingRequestId) {
+        await apiFetch(`/api/requests/${editingRequestId}/resubmit`, {
+          method: "PUT",
+          body: JSON.stringify({ purpose, lines: draftLines }),
+        });
+        setMsg("Request updated and resubmitted.");
+      } else {
+        await apiFetch("/api/requests", {
+          method: "POST",
+          body: JSON.stringify({ purpose, lines: draftLines }),
+        });
+        setMsg("Request submitted to your Department Head.");
+      }
+      setEditingRequestId(null);
+      setPurpose("");
+      setDraftLines([]);
+      await loadAll();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Failed to submit request");
+    }
+  };
+
+  const handleDecision = async (reqId: string, action: "APPROVE" | "RETURN" | "REJECT") => {
+    setErr(null);
+    setMsg(null);
+    let comment = "";
+    if (action === "REJECT") {
+      comment = window.prompt("Enter mandatory rejection reason:") ?? "";
+      if (!comment) return;
+    } else if (action === "RETURN") {
+      comment = window.prompt("Explain what changes are needed:") ?? "";
+      if (!comment) return;
+    } else {
+      comment = window.prompt("Optional approval note (leave blank if none):") ?? "";
+    }
+
+    try {
+      await apiFetch(`/api/requests/${reqId}/act`, {
+        method: "POST",
+        body: JSON.stringify({ action, comment: comment || undefined }),
+      });
+      setMsg(`Action ${action} recorded.`);
+      await loadAll();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Action failed");
+    }
+  };
+
+  const handleStoreFulfill = async (reqId: string) => {
+    setErr(null);
+    setMsg(null);
+    try {
+      await apiFetch(`/api/requests/${reqId}/store-process`, {
+        method: "POST",
+        body: JSON.stringify({ selectedAssetIdsByLine: selectedAssetsByLine }),
+      });
+      setSelectedAssetsByLine({});
+      setMsg("Store stock check & issue processed.");
+      await loadAll();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Fulfillment failed");
+    }
+  };
+
+  const handleConfirmReceipt = async (reqId: string) => {
+    setErr(null);
+    try {
+      await apiFetch(`/api/requests/${reqId}/confirm-receipt`, { method: "POST" });
+      setMsg("Receipt confirmed. Request completed!");
+      await loadAll();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Confirmation failed");
+    }
+  };
+
+  const handleCancel = async (reqId: string) => {
+    if (!window.confirm("Cancel this request?")) return;
+    setErr(null);
+    try {
+      await apiFetch(`/api/requests/${reqId}/cancel`, { method: "POST" });
+      setMsg("Request cancelled.");
+      await loadAll();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Cancel failed");
+    }
+  };
+
+  const updateSkipThreshold = async () => {
+    const val = window.prompt("Max cost (ETB) for small consumables to skip College & University approval:", String(smallMaxCost));
+    if (!val) return;
+    try {
+      await apiFetch("/api/requests/settings", {
+        method: "PATCH",
+        body: JSON.stringify({ smallRequestMaxCost: Number(val) }),
+      });
+      setMsg("Skip threshold updated.");
+      await loadAll();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Update failed");
+    }
+  };
+
+  const visibleRequests = onlyMyAction ? requests.filter(needsMyAction) : requests;
+  const actionCount = requests.filter(needsMyAction).length;
+
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+        <div>
+          <h2 style={{ margin: 0 }}>Requests & Multi-Level Approvals</h2>
+          <div style={{ fontSize: 13, color: "#64748b", marginTop: 4 }}>
+            Small-request auto-skip limit (consumables only): <strong>{smallMaxCost.toLocaleString()} ETB</strong>
+            {user?.role === "ADMIN" && (
+              <button onClick={updateSkipThreshold} style={{ marginLeft: 10, fontSize: 12, padding: "2px 8px", cursor: "pointer" }}>
+                Edit Limit
+              </button>
+            )}
+          </div>
+        </div>
+
+        <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 14, cursor: "pointer", background: "#eff6ff", padding: "6px 12px", borderRadius: 8 }}>
+          <input type="checkbox" checked={onlyMyAction} onChange={(e) => setOnlyMyAction(e.target.checked)} />
+          Waiting on Me ({actionCount})
+        </label>
+      </div>
+
+      {msg && <p style={{ color: "#15803d", background: "#dcfce7", padding: 10, borderRadius: 8 }}>{msg}</p>}
+      {err && <p style={{ color: "#991b1b", background: "#fee2e2", padding: 10, borderRadius: 8 }}>{err}</p>}
+
+      {/* New / Edit Request Builder */}
+      {(canCreate || editingRequestId) && (
+        <form onSubmit={submitRequestForm} style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: 16, marginBottom: 22 }}>
+          <div style={{ fontWeight: 600, marginBottom: 10 }}>
+            {editingRequestId ? "Edit & Resubmit Returned Request" : "Submit New Item Request"}
+          </div>
+
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+            
+            <select value={pickItemId} onChange={(e) => setPickItemId(e.target.value)} style={{ padding: 7, minWidth: 240 }}>
+              {items.map((i) => (
+                <option key={i.id} value={i.id}>
+                  [{i.type}] {i.name} — Stock: {i.currentStock} ({i.estimatedUnitCost} ETB)
+                </option>
+              ))}
+              <select value={pickItemId} onChange={(e) => setPickItemId(e.target.value)} style={{ padding: 7, minWidth: 240 }}>
+              {items.length === 0 && <option value="">-- No items loaded --</option>}
+              {items.map((i) => (
+                <option key={i.id} value={i.id}>
+                  [{i.type}] {i.name} — Stock: {i.currentStock} ({i.estimatedUnitCost} ETB)
+                </option>
+              ))}
+            </select>
+            </select>
+            
+            <input type="number" min={1} value={pickQty} onChange={(e) => setPickQty(e.target.value)} style={{ padding: 7, width: 80 }} />
+            <button type="button" onClick={addDraftLine} style={{ padding: "7px 12px", cursor: "pointer" }}>
+              + Add Line
+            </button>
+          </div>
+
+          {draftLines.length > 0 && (
+            <ul style={{ margin: "8px 0 12px", paddingLeft: 20, fontSize: 13 }}>
+              {draftLines.map((dl) => {
+                const it = items.find((i) => i.id === dl.itemId);
+                return (
+                  <li key={dl.itemId}>
+                    <strong>{it?.name}</strong> × {dl.quantityRequested} {it?.unit}{" "}
+                    <button
+                      type="button"
+                      onClick={() => setDraftLines((prev) => prev.filter((x) => x.itemId !== dl.itemId))}
+                      style={{ marginLeft: 8, fontSize: 11, cursor: "pointer" }}
+                    >
+                      Remove
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          <div style={{ display: "flex", gap: 8 }}>
+            <input
+              placeholder="Purpose (e.g., Semester lab chemicals for CS 301)"
+              value={purpose}
+              onChange={(e) => setPurpose(e.target.value)}
+              required
+              style={{ flex: 1, padding: 8 }}
+            />
+            <button
+              type="submit"
+              disabled={draftLines.length === 0}
+              style={{ padding: "8px 16px", background: "#1d4ed8", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 6 }}
+            >
+              <Send size={15} /> {editingRequestId ? "Resubmit" : "Submit Request"}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Requests Table */}
+      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+        <thead>
+          <tr style={{ textAlign: "left", borderBottom: "2px solid #cbd5e1" }}>
+            <th style={{ padding: 8 }}>Request #</th>
+            <th style={{ padding: 8 }}>Requester / Dept</th>
+            <th style={{ padding: 8 }}>Purpose</th>
+            <th style={{ padding: 8 }}>Est. Cost</th>
+            <th style={{ padding: 8 }}>Status</th>
+            <th style={{ padding: 8 }}>Inspect</th>
+          </tr>
+        </thead>
+        <tbody>
+          {visibleRequests.map((r) => (
+            <tr key={r.id} style={{ borderBottom: "1px solid #e2e8f0", background: needsMyAction(r) ? "#fefce8" : "transparent" }}>
+              <td style={{ padding: 8, fontWeight: 700 }}>{r.requestNumber}</td>
+              <td style={{ padding: 8 }}>
+                {r.requester.fullName}
+                <div style={{ fontSize: 12, color: "#64748b" }}>{r.college.code} / {r.department.name}</div>
+              </td>
+              <td style={{ padding: 8 }}>{r.purpose}</td>
+              <td style={{ padding: 8 }}>{r.totalEstimatedCost.toLocaleString()} ETB</td>
+              <td style={{ padding: 8 }}>
+                <code>{r.status}</code>
+              </td>
+              <td style={{ padding: 8 }}>
+                <button onClick={() => setSelectedReq(r)} style={{ padding: "4px 10px", cursor: "pointer" }}>
+                  Open
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      {/* Request Detail & Action Drawer */}
+      {selectedReq && (
+        <div style={{ marginTop: 24, border: "2px solid #cbd5e1", borderRadius: 10, padding: 18, background: "#f8fafc" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <h3 style={{ margin: 0 }}>{selectedReq.requestNumber} — <code>{selectedReq.status}</code></h3>
+            <button onClick={() => setSelectedReq(null)} style={{ padding: "4px 10px", cursor: "pointer" }}>Close</button>
+
+          </div>
+          <p style={{ color: "#475569", marginTop: 6 }}>{selectedReq.purpose}</p>
+          {selectedReq.rejectionReason && (
+            <p style={{ color: "#991b1b", background: "#fee2e2", padding: 8, borderRadius: 6 }}>
+              Rejection Reason: {selectedReq.rejectionReason}
+            </p>
+          )}
+
+          <h4>Requested Items</h4>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, background: "#fff", marginBottom: 14 }}>
+            <thead>
+              <tr style={{ textAlign: "left", borderBottom: "2px solid #e2e8f0" }}>
+                <th style={{ padding: 8 }}>Item</th>
+                <th style={{ padding: 8 }}>Requested</th>
+                <th style={{ padding: 8 }}>Issued</th>
+                <th style={{ padding: 8 }}>Store Stock</th>
+                {isStore && ["APPROVED_FOR_STORE", "PARTIALLY_ISSUED", "READY_FOR_ISSUE"].includes(selectedReq.status) && (
+                  <th style={{ padding: 8 }}>Assign Serials (Assets)</th>
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {selectedReq.lines.map((l) => {
+                const remaining = l.quantityRequested - l.quantityIssued;
+                const matchingAssets = availableAssets.filter((a) => a.itemId === l.itemId);
+                return (
+                  <tr key={l.id} style={{ borderBottom: "1px solid #e2e8f0" }}>
+                    <td style={{ padding: 8 }}>{l.item.name} ({l.item.type})</td>
+                    <td style={{ padding: 8 }}>{l.quantityRequested} {l.item.unit}</td>
+                    <td style={{ padding: 8 }}>{l.quantityIssued} {l.item.unit}</td>
+                    <td style={{ padding: 8 }}>{l.item.currentStock} {l.item.unit}</td>
+
+                    {isStore && ["APPROVED_FOR_STORE", "PARTIALLY_ISSUED", "READY_FOR_ISSUE"].includes(selectedReq.status) && (
+                      <td style={{ padding: 8 }}>
+                        {l.item.type === "ASSET" && remaining > 0 ? (
+                          <div style={{ display: "grid", gap: 4 }}>
+                            {matchingAssets.map((a) => {
+                              const checked = (selectedAssetsByLine[l.id] ?? []).includes(a.id);
+                              return (
+                                <label key={a.id} style={{ fontSize: 12 }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={(e) => {
+                                      setSelectedAssetsByLine((prev) => {
+                                        const cur = prev[l.id] ?? [];
+                                        const next = e.target.checked
+                                          ? [...cur, a.id]
+                                          : cur.filter((id) => id !== a.id);
+                                        return { ...prev, [l.id]: next };
+                                      });
+                                    }}
+                                  />{" "}
+                                  {a.assetTag} ({a.serialNumber})
+                                </label>
+                              );
+                            })}
+                            {matchingAssets.length === 0 && <span style={{ color: "#b91c1c" }}>0 available (needs procurement)</span>}
+                          </div>
+                        ) : (
+                          <span style={{ color: "#64748b" }}>Auto-checked from stock</span>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+
+          {/* Context-sensitive Action Buttons */}
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
+            {["PARTIALLY_ISSUED", "ISSUED_PENDING_CONFIRMATION", "COMPLETED"].includes(selectedReq.status) && (
+  <button onClick={() => window.print()} style={{ padding: "8px 14px", cursor: "pointer" }}>
+    Print Issue Voucher
+  </button>
+)}
+            {((selectedReq.status === "PENDING_DEPT_HEAD" && user?.role === "DEPT_HEAD") ||
+              (selectedReq.status === "PENDING_COLLEGE" && user?.role === "COLLEGE_APPROVER") ||
+              (selectedReq.status === "PENDING_UNIVERSITY" && user?.role === "UNIVERSITY_APPROVER")) && (
+              <>
+                <button onClick={() => handleDecision(selectedReq.id, "APPROVE")} style={{ padding: "8px 14px", background: "#15803d", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 5 }}>
+                  <Check size={15} /> Approve
+                </button>
+                <button onClick={() => handleDecision(selectedReq.id, "RETURN")} style={{ padding: "8px 14px", background: "#d97706", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 5 }}>
+                  <RotateCcw size={15} /> Return for Changes
+                </button>
+                <button onClick={() => handleDecision(selectedReq.id, "REJECT")} style={{ padding: "8px 14px", background: "#b91c1c", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 5 }}>
+                  <X size={15} /> Reject
+                </button>
+              </>
+            )}
+
+            {isStore && ["APPROVED_FOR_STORE", "PARTIALLY_ISSUED", "READY_FOR_ISSUE"].includes(selectedReq.status) && (
+              <button onClick={() => handleStoreFulfill(selectedReq.id)} style={{ padding: "8px 14px", background: "#1d4ed8", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <PackageCheck size={15} /> Check Stock & Issue Available
+              </button>
+            )}
+
+            {selectedReq.status === "CHANGES_REQUESTED" && selectedReq.requesterId === user?.id && (
+              <button
+                onClick={() => {
+                  setEditingRequestId(selectedReq.id);
+                  setPurpose(selectedReq.purpose);
+                  setDraftLines(selectedReq.lines.map((l) => ({ itemId: l.itemId, quantityRequested: l.quantityRequested })));
+                }}
+                style={{ padding: "8px 14px", background: "#1d4ed8", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer" }}
+              >
+                Load into Form to Edit & Resubmit
+              </button>
+            )}
+
+            {selectedReq.status === "ISSUED_PENDING_CONFIRMATION" && selectedReq.requesterId === user?.id && (
+              <button onClick={() => handleConfirmReceipt(selectedReq.id)} style={{ padding: "8px 14px", background: "#15803d", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer" }}>
+                Confirm Physical Receipt
+              </button>
+            )}
+
+            {["PENDING_DEPT_HEAD", "PENDING_COLLEGE", "PENDING_UNIVERSITY", "CHANGES_REQUESTED"].includes(selectedReq.status) &&
+              selectedReq.requesterId === user?.id && (
+                <button onClick={() => handleCancel(selectedReq.id)} style={{ padding: "8px 14px", cursor: "pointer" }}>
+                  Cancel Request
+                </button>
+              )}
+          </div>
+
+          <h4 style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
+            <Clock size={15} /> Approval & Audit Timeline
+          </h4>
+          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>
+            {selectedReq.approvalSteps.map((s) => (
+              <li key={s.id} style={{ marginBottom: 4 }}>
+                <strong>{s.level}</strong> → <code>{s.decision}</code> by{" "}
+                {s.actor ? s.actor.fullName : "System"} ({new Date(s.createdAt).toLocaleString()})
+                {s.comment && <span style={{ color: "#475569" }}> — "{s.comment}"</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
