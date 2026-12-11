@@ -28,12 +28,13 @@ const STYLE_MAP: Record<string, { bg: string; fg: string; border: string; label?
 FUNDS_TRANSFERRED: { bg: "#dcfce7", fg: "#166534", border: "#bbf7d0", label: "Funds Transferred" },
 SUPPLIER_REJECTED: { bg: "#fee2e2", fg: "#991b1b", border: "#fecaca", label: "Supplier Rejected" },
 PAYMENT_AND_DRIVER: { bg: "#e0e7ff", fg: "#3730a3", border: "#c7d2fe", label: "Payment & Driver" },
-RECEIVED: { bg: "#dbeafe", fg: "#1e40af", border: "#bfdbfe", label: "Received" },
+ 
+
 IN_REPAIR: { bg: "#fef3c7", fg: "#92400e", border: "#fde68a", label: "In Repair" },
 FIXED: { bg: "#cffafe", fg: "#155e75", border: "#a5f3fc", label: "Fixed" },
 RETURNED: { bg: "#dcfce7", fg: "#166534", border: "#bbf7d0", label: "Returned" },
 };
-
+  
 export default function StatusBadge({ status }: { status: string }) {
   const s = STYLE_MAP[status] ?? {
     bg: "#f1f5f9",

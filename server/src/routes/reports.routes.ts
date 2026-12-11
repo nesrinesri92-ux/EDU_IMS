@@ -52,12 +52,14 @@ router.get("/dashboard", async (req, res, next) => {
         detail: string;
         targetTab: "supplierPortal";
         severity: "info" | "warning";
+        
       }> = unacknowledged.map((o) => ({
         id: `sup-po-${o.id}`,
         title: `New Purchase Order: ${o.poNumber}`,
         detail: `Total ${Number(o.totalCost).toLocaleString()} ETB — please acknowledge and confirm delivery date.`,
         targetTab: "supplierPortal" as const,
         severity: "warning" as const,
+        
       }));
 
       for (const m of unreadMessages) {
@@ -569,7 +571,7 @@ router.get("/export/stock.csv", async (req, res, next) => {
       include: { category: { select: { name: true } } },
       orderBy: { name: "asc" },
     });
-
+  
     const header = [
       "SKU", "Name", "Type", "Category", "Location", "Unit",
       "CurrentStock", "ReorderLevel", "LowStockFlag", "EstimatedUnitCost",
@@ -648,9 +650,12 @@ router.get("/backup", requireRoles(Role.ADMIN), async (req, res, next) => {
       requests, requestLines, approvalSteps, suppliers,
       purchaseOrders, purchaseOrderLines, goodsReceipts, stockMovements,
       maintenanceRecords, systemSettings,
+      budgetTransactions, orderMessages,
     ] = await Promise.all([
+      
       prisma.college.findMany(),
       prisma.department.findMany(),
+
       prisma.user.findMany({
         select: {
           id: true, username: true, fullName: true, email: true, phone: true,
@@ -672,7 +677,12 @@ router.get("/backup", requireRoles(Role.ADMIN), async (req, res, next) => {
       prisma.stockMovement.findMany(),
       prisma.maintenanceRecord.findMany(),
       prisma.systemSetting.findMany(),
-    ]);
+       
+      prisma.maintenanceRecord.findMany(),
+      prisma.budgetTransaction.findMany(),
+      prisma.orderMessage.findMany(),
+      prisma.systemSetting.findMany(),
+    ] );
 
     await recordAudit({ actorId: req.user!.id, action: "BACKUP_DOWNLOADED", entityType: "System" });
 
@@ -684,5 +694,6 @@ router.get("/backup", requireRoles(Role.ADMIN), async (req, res, next) => {
     next(err);
   }
 });
+
 
 export default router;

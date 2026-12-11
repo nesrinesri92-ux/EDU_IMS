@@ -10,7 +10,7 @@ import {
 } from "../generated/prisma/client.js";
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../lib/errors.js";
-import { applyConsumableMovement } from "./stock.service.js";
+import { applyConsumableMovement, type TxClient } from "./stock.service.js";
 import { checkCollegeBudget } from "./workflow.service.js";
 
 export function validateReceiveLineQuantity(params: {
@@ -94,7 +94,7 @@ export async function createPurchaseOrder(params: {
     throw new AppError(400, "Selected supplier does not exist or is inactive.");
   }
 
-  return prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (tx: TxClient) => {
     let totalCost = 0;
 
     for (const line of params.lines) {
@@ -157,7 +157,7 @@ export async function transferFundsByFinance(params: {
   collegeId?: string | null;
   note?: string;
 }) {
-  return prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (tx: TxClient) => {
     const po = await tx.purchaseOrder.findUnique({
       where: { id: params.poId },
       include: {
@@ -259,7 +259,7 @@ export async function cancelOrRejectPurchaseOrder(params: {
   isSupplierRejection?: boolean;
   reason?: string;
 }) {
-  return prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (tx: TxClient) => {
     const po = await tx.purchaseOrder.findUnique({
       where: { id: params.poId },
       include: {
@@ -348,7 +348,7 @@ export async function receivePurchaseOrderGoods(params: {
     assets?: Array<{ assetTag: string; serialNumber: string }>;
   }>;
 }) {
-  return prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (tx: TxClient) => {
     const po = await tx.purchaseOrder.findUnique({
       where: { id: params.poId },
       include: {
@@ -388,7 +388,7 @@ export async function receivePurchaseOrderGoods(params: {
       },
     });
 
-    const poLineMap = new Map(po.lines.map((l) => [l.id, l]));
+    const poLineMap = new Map(po.lines.map((l) => [l.id, l] as const));
     const requestsToWakeUp = new Map<string, boolean>();
 
     for (const inputLine of params.lines) {
