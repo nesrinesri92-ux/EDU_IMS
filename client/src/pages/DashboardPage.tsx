@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Bell,
   TriangleAlert,
@@ -9,16 +9,29 @@ import {
   ShieldAlert,
   Cpu,
   ClipboardList,
+  Package,
+  ShoppingCart,
+  Wrench,
 } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 import StatusBadge from "../components/StatusBadge";
 
+type DashboardTarget =
+  | "requests"
+  | "procurement"
+  | "catalogue"
+  | "assets"
+  | "supplierPortal"
+  | "maintenance"
+  | "ledger"
+  | "audit";
+
 interface NotificationItem {
   id: string;
   title: string;
   detail: string;
-  targetTab: "requests" | "procurement" | "catalogue" | "assets" | "supplierPortal";
+  targetTab: DashboardTarget;
   severity: "info" | "warning";
 }
 
@@ -101,7 +114,6 @@ interface DashboardResponse {
     createdAt: string;
   }>;
   summary?: {
-    openMaintenanceCount?: number;
     totalItems: number;
     lowStockCount: number;
     scopedRequestsTotal: number;
@@ -109,15 +121,15 @@ interface DashboardResponse {
     completedRequestsCount: number;
     urgentPendingCount: number;
     openPoCount: number;
+    openMaintenanceCount?: number;
   };
 }
- 
+
 export default function DashboardPage({
   onNavigate,
 }: {
-  onNavigate: (tab: "requests" | "procurement" | "catalogue" | "assets" | "supplierPortal" | "maintenance") => void
+  onNavigate: (tab: DashboardTarget) => void;
 }) {
-   
   const { user } = useAuth();
   const [data, setData] = useState<DashboardResponse | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -149,39 +161,53 @@ export default function DashboardPage({
     ...(data.usageBreakdown ?? []).map((u) => u.totalIssuedValue)
   );
 
+  const totalReqs = data.summary?.scopedRequestsTotal ?? 0;
+  const completedReqs = data.summary?.completedRequestsCount ?? 0;
+  const completionRate = totalReqs > 0 ? Math.round((completedReqs / totalReqs) * 100) : 0;
+
   return (
     <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
+      {/* Header + Quick Actions */}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 12, marginBottom: 20 }}>
         <div>
-          <h1 style={{ margin: 0 }}>Welcome, {user?.fullName}</h1>
+          <h1 style={{ margin: 0, fontSize: 24 }}>Welcome, {user?.fullName}</h1>
           <div style={{ color: "#475569", fontSize: 14, marginTop: 4 }}>
-            Role: <strong>{user?.role}</strong>{" "}
+            Role: <code>{user?.role}</code>{" "}
             {user?.supplier
-              ? `(${user.supplier.name})`
+              ? `• ${user.supplier.name}`
               : user?.department
-              ? `(${user.college?.code} — ${user.department.name})`
+              ? `• ${user.college?.code} — ${user.department.name}`
               : user?.college
-              ? `(${user.college.name})`
-              : "(University-wide)"}
+              ? `• ${user.college.name}`
+              : "• University-wide"}
           </div>
         </div>
-        <button onClick={() => onNavigate("catalogue")} style={{ cursor: "pointer", background: "#1d4ed8", color: "#fff", border: "none" }}>
-  Catalogue
-</button>
 
-<button onClick={() => onNavigate("requests")} style={{ cursor: "pointer", background: "#1d4ed8", color: "#fff", border: "none" }}>
-  Requests
-</button>
-
-<button onClick={() => onNavigate("procurement")} style={{ cursor: "pointer", background: "#1d4ed8", color: "#fff", border: "none" }}>
-  Procurement
-</button>
-        <button onClick={load} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-          <RefreshCw size={14} /> Refresh
-        </button>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          {!isSupplier && (
+            <button onClick={() => onNavigate("catalogue")}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <Package size={14} /> Browse Catalogue
+              </span>
+            </button>
+          )}
+          {(isStaff || isDeptHead) && (
+            <button onClick={() => onNavigate("requests")} style={{ background: "#1d4ed8", color: "#fff", border: "none" }}>
+              + New Request
+            </button>
+          )}
+          {["ADMIN", "STORE_KEEPER"].includes(data.role) && (
+            <button onClick={() => onNavigate("maintenance")} style={{ background: "#c2410c", color: "#fff", border: "none" }}>
+              + Log Maintenance
+            </button>
+          )}
+          <button onClick={load} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <RefreshCw size={14} /> Refresh
+          </button>
+        </div>
       </div>
 
-      {/* Action Inbox (Shown for every role) */}
+      {/* Action Inbox */}
       <section style={{ marginBottom: 24 }}>
         <h3 style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
           <Bell size={18} color="#d97706" /> Action Inbox & Notifications ({data.notifications.length})
@@ -195,10 +221,12 @@ export default function DashboardPage({
             {data.notifications.map((n) => (
               <div
                 key={n.id}
-                onClick={() => onNavigate(n.targetTab)} //
+                className="kpi-card"
+                onClick={() => onNavigate(n.targetTab)}
                 style={{
                   background: n.severity === "warning" ? "#fffbeb" : "#eff6ff",
                   border: `1px solid ${n.severity === "warning" ? "#fcd34d" : "#bfdbfe"}`,
+                  borderLeft: `4px solid ${n.severity === "warning" ? "#d97706" : "#2563eb"}`,
                   padding: "12px 14px",
                   borderRadius: 10,
                   cursor: "pointer",
@@ -211,22 +239,59 @@ export default function DashboardPage({
                   <div style={{ fontWeight: 700, fontSize: 14 }}>{n.title}</div>
                   <div style={{ fontSize: 13, color: "#475569", marginTop: 2 }}>{n.detail}</div>
                 </div>
-                <span style={{ fontSize: 12, fontWeight: 600, color: "#1d4ed8" }}>Open →</span>
+                <span style={{ fontSize: 12, fontWeight: 700, color: "#1d4ed8", whiteSpace: "nowrap" }}>Open →</span>
               </div>
             ))}
           </div>
         )}
       </section>
 
-      {/* SUPPLIER DEDICATED DASHBOARD */}
+      {/* SUPPLIER DEDICATED CLICKABLE KPI CARDS */}
       {isSupplier && data.supplierMetrics && (
         <>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 12, marginBottom: 24 }}>
-            <KpiCard label="Assigned POs" value={data.supplierMetrics.totalOrders} />
-            <KpiCard label="Needs Confirmation" value={data.supplierMetrics.awaitingAcknowledgement} highlight={data.supplierMetrics.awaitingAcknowledgement > 0} />
-            <KpiCard label="In Delivery" value={data.supplierMetrics.inDelivery} />
-            <KpiCard label="Completed Deliveries" value={data.supplierMetrics.completedOrders} />
-            <KpiCard label="Total PO Value (ETB)" value={data.supplierMetrics.totalOrderValue} formatLocale />
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 14, marginBottom: 24 }}>
+            <KpiCard
+              label="Assigned POs"
+              subtitle="View all vendor orders"
+              value={data.supplierMetrics.totalOrders}
+              accent="#2563eb"
+              icon={<Truck size={18} />}
+              onClick={() => onNavigate("supplierPortal")}
+            />
+            <KpiCard
+              label="Needs Confirmation"
+              subtitle="Set delivery ETA"
+              value={data.supplierMetrics.awaitingAcknowledgement}
+              accent="#d97706"
+              highlight={data.supplierMetrics.awaitingAcknowledgement > 0}
+              icon={<Bell size={18} />}
+              onClick={() => onNavigate("supplierPortal")}
+            />
+            <KpiCard
+              label="In Delivery"
+              subtitle="Awaiting store receipt"
+              value={data.supplierMetrics.inDelivery}
+              accent="#0891b2"
+              icon={<Package size={18} />}
+              onClick={() => onNavigate("supplierPortal")}
+            />
+            <KpiCard
+              label="Completed Deliveries"
+              subtitle="Received by university"
+              value={data.supplierMetrics.completedOrders}
+              accent="#16a34a"
+              icon={<CheckCircle2 size={18} />}
+              onClick={() => onNavigate("supplierPortal")}
+            />
+            <KpiCard
+              label="Total PO Value (ETB)"
+              subtitle="Across active & past POs"
+              value={data.supplierMetrics.totalOrderValue}
+              formatLocale
+              accent="#4f46e5"
+              icon={<ShoppingCart size={18} />}
+              onClick={() => onNavigate("supplierPortal")}
+            />
           </div>
 
           <section>
@@ -234,7 +299,7 @@ export default function DashboardPage({
               <h3 style={{ display: "flex", alignItems: "center", gap: 8, margin: 0 }}>
                 <Truck size={18} color="#1d4ed8" /> Recent Purchase Orders for Your Company
               </h3>
-              <button onClick={() => onNavigate("supplierPortal")} style={{ cursor: "pointer", background: "#1d4ed8", color: "#fff", border: "none" }}> // 
+              <button onClick={() => onNavigate("supplierPortal")} style={{ background: "#1d4ed8", color: "#fff", border: "none" }}>
                 Open Supplier Portal →
               </button>
             </div>
@@ -250,7 +315,7 @@ export default function DashboardPage({
               </thead>
               <tbody>
                 {data.supplierMetrics.recentOrders.map((po) => (
-                  <tr key={po.id}>
+                  <tr key={po.id} className="clickable-row" onClick={() => onNavigate("supplierPortal")}>
                     <td style={{ fontWeight: 700 }}>{po.poNumber}</td>
                     <td><StatusBadge status={po.status} /></td>
                     <td>{po.totalCost.toLocaleString()} ETB</td>
@@ -264,34 +329,151 @@ export default function DashboardPage({
         </>
       )}
 
-      {/* INTERNAL ROLES KPI CARDS */}
+      {/* INTERNAL ROLES CLICKABLE KPI CARDS */}
       {!isSupplier && data.summary && (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(165px, 1fr))", gap: 12, marginBottom: 24 }}>
-          {isStaff ? (
-            <>
-              <KpiCard label="My Total Requests" value={data.summary.scopedRequestsTotal} />
-              <KpiCard label="My Open Requests" value={data.summary.openRequestsCount} />
-              <KpiCard label="Completed Requests" value={data.summary.completedRequestsCount} />
-              <KpiCard label="Assets Held by Me" value={data.heldAssets?.length ?? 0} />
-            </>
-          ) : isDeptHead ? (
-            <>
-              <KpiCard label="Dept Total Requests" value={data.summary.scopedRequestsTotal} />
-              <KpiCard label="Open Dept Requests" value={data.summary.openRequestsCount} />
-              <KpiCard label="Urgent Dept Requests" value={data.summary.urgentPendingCount} highlight={data.summary.urgentPendingCount > 0} />
-              <KpiCard label="Dept Completed" value={data.summary.completedRequestsCount} />
-            </>
-          ) : (
-            <>
-              <KpiCard label="Catalogue Items" value={data.summary.totalItems} />
-              <KpiCard label="Low-Stock Alerts" value={data.summary.lowStockCount} highlight={data.summary.lowStockCount > 0} />
-              <KpiCard label={isCollegeApprover ? "College Open Reqs" : "Open Requests"} value={data.summary.openRequestsCount} />
-              <KpiCard label="Urgent Open Reqs" value={data.summary.urgentPendingCount} highlight={data.summary.urgentPendingCount > 0} />
-              <KpiCard label="Active POs" value={data.summary.openPoCount} />
-              <KpiCard label="Open Maintenance" value={data.summary.openMaintenanceCount ?? 0} onClick={() => onNavigate("maintenance")} />
-            </>
-          )}
-        </div>
+        <>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 14, marginBottom: 20 }}>
+            {isStaff ? (
+              <>
+                <KpiCard
+                  label="My Total Requests"
+                  subtitle="View request history"
+                  value={data.summary.scopedRequestsTotal}
+                  accent="#2563eb"
+                  icon={<ClipboardList size={18} />}
+                  onClick={() => onNavigate("requests")}
+                />
+                <KpiCard
+                  label="My Open Requests"
+                  subtitle="In approval or store"
+                  value={data.summary.openRequestsCount}
+                  accent="#d97706"
+                  icon={<Bell size={18} />}
+                  onClick={() => onNavigate("requests")}
+                />
+                <KpiCard
+                  label="Completed Requests"
+                  subtitle={`${completionRate}% completion rate`}
+                  value={data.summary.completedRequestsCount}
+                  accent="#16a34a"
+                  icon={<CheckCircle2 size={18} />}
+                  onClick={() => onNavigate("requests")}
+                />
+                <KpiCard
+                  label="Assets Held by Me"
+                  subtitle="Assigned equipment"
+                  value={data.heldAssets?.length ?? 0}
+                  accent="#4f46e5"
+                  icon={<Cpu size={18} />}
+                  onClick={() => onNavigate("catalogue")}
+                />
+              </>
+            ) : isDeptHead ? (
+              <>
+                <KpiCard
+                  label="Dept Total Requests"
+                  subtitle="My department only"
+                  value={data.summary.scopedRequestsTotal}
+                  accent="#2563eb"
+                  icon={<ClipboardList size={18} />}
+                  onClick={() => onNavigate("requests")}
+                />
+                <KpiCard
+                  label="Open Dept Requests"
+                  subtitle="Review & approve"
+                  value={data.summary.openRequestsCount}
+                  accent="#d97706"
+                  icon={<Bell size={18} />}
+                  onClick={() => onNavigate("requests")}
+                />
+                <KpiCard
+                  label="Urgent Dept Requests"
+                  subtitle="Needs priority attention"
+                  value={data.summary.urgentPendingCount}
+                  accent="#dc2626"
+                  highlight={data.summary.urgentPendingCount > 0}
+                  icon={<TriangleAlert size={18} />}
+                  onClick={() => onNavigate("requests")}
+                />
+                <KpiCard
+                  label="Dept Completed"
+                  subtitle={`${completionRate}% fulfilled`}
+                  value={data.summary.completedRequestsCount}
+                  accent="#16a34a"
+                  icon={<CheckCircle2 size={18} />}
+                  onClick={() => onNavigate("requests")}
+                />
+              </>
+            ) : (
+              <>
+                <KpiCard
+                  label="Catalogue Items"
+                  subtitle="Browse consumables & assets"
+                  value={data.summary.totalItems}
+                  accent="#2563eb"
+                  icon={<Package size={18} />}
+                  onClick={() => onNavigate("catalogue")}
+                />
+                <KpiCard
+                  label="Low-Stock Alerts"
+                  subtitle="Items at or below minimum"
+                  value={data.summary.lowStockCount}
+                  accent="#dc2626"
+                  highlight={data.summary.lowStockCount > 0}
+                  icon={<TriangleAlert size={18} />}
+                  onClick={() => onNavigate("catalogue")}
+                />
+                <KpiCard
+                  label={isCollegeApprover ? "College Open Reqs" : "Open Requests"}
+                  subtitle={`${completionRate}% overall completion`}
+                  value={data.summary.openRequestsCount}
+                  accent="#4f46e5"
+                  icon={<ClipboardList size={18} />}
+                  onClick={() => onNavigate("requests")}
+                />
+                <KpiCard
+                  label="Urgent Open Reqs"
+                  subtitle="High-priority requests"
+                  value={data.summary.urgentPendingCount}
+                  accent="#d97706"
+                  highlight={data.summary.urgentPendingCount > 0}
+                  icon={<Bell size={18} />}
+                  onClick={() => onNavigate("requests")}
+                />
+                {!isCollegeApprover && (
+                  <KpiCard
+                    label="Active POs"
+                    subtitle="Supplier orders & receiving"
+                    value={data.summary.openPoCount}
+                    accent="#0d9488"
+                    icon={<ShoppingCart size={18} />}
+                    onClick={() => onNavigate("procurement")}
+                  />
+                )}
+                <KpiCard
+                  label="Open Maintenance"
+                  subtitle="Service care & garage"
+                  value={data.summary.openMaintenanceCount ?? 0}
+                  accent="#ea580c"
+                  highlight={(data.summary.openMaintenanceCount ?? 0) > 0}
+                  icon={<Wrench size={18} />}
+                  onClick={() => onNavigate("maintenance")}
+                />
+              </>
+            )}
+          </div>
+
+          {/* Fulfillment Progress Strip */}
+          <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: "12px 16px", marginBottom: 24 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 6 }}>
+              <span style={{ fontWeight: 600 }}>Request Fulfillment Rate ({completedReqs} of {totalReqs} completed)</span>
+              <span style={{ fontWeight: 700, color: "#1d4ed8" }}>{completionRate}%</span>
+            </div>
+            <div style={{ height: 8, background: "#e2e8f0", borderRadius: 999, overflow: "hidden" }}>
+              <div style={{ width: `${completionRate}%`, height: "100%", background: "linear-gradient(90deg, #2563eb, #16a34a)", transition: "width 0.3s ease" }} />
+            </div>
+          </div>
+        </>
       )}
 
       {/* STAFF: Equipment Currently Held by Me */}
@@ -314,11 +496,11 @@ export default function DashboardPage({
               </thead>
               <tbody>
                 {data.heldAssets?.map((a) => (
-                  <tr key={a.id}>
+                  <tr key={a.id} className="clickable-row" onClick={() => onNavigate("catalogue")}>
                     <td style={{ fontWeight: 700 }}>{a.assetTag}</td>
                     <td>{a.itemName}</td>
                     <td><code>{a.serialNumber}</code></td>
-                    <td>{a.condition}</td>
+                    <td><StatusBadge status={a.condition} /></td>
                   </tr>
                 ))}
               </tbody>
@@ -339,7 +521,7 @@ export default function DashboardPage({
                 ? "Recent Requests in My College"
                 : "My Recent Requests"}
             </h3>
-            <button onClick={() => onNavigate("requests")} style={{ cursor: "pointer", background: "#1d4ed8", color: "#fff", border: "none" }} >
+            <button onClick={() => onNavigate("requests")} style={{ background: "#1d4ed8", color: "#fff", border: "none" }}>
               Open Requests →
             </button>
           </div>
@@ -356,9 +538,9 @@ export default function DashboardPage({
             </thead>
             <tbody>
               {(data.recentRequests ?? []).map((r) => (
-                <tr key={r.id}>
+                <tr key={r.id} className="clickable-row" onClick={() => onNavigate("requests")}>
                   <td style={{ fontWeight: 700 }}>{r.requestNumber}</td>
-                  <td><code>{r.priority}</code></td>
+                  <td><StatusBadge status={r.priority} /></td>
                   <td>{r.requesterName}</td>
                   <td>{r.purpose}</td>
                   <td>{r.totalEstimatedCost.toLocaleString()} ETB</td>
@@ -370,12 +552,15 @@ export default function DashboardPage({
         </section>
       )}
 
-      {/* LOW STOCK ALERTS (Store Keeper, Admin, Procurement, Approvers) */}
+      {/* LOW STOCK ALERTS (Clickable rows -> Catalogue) */}
       {!isSupplier && !isStaff && (data.lowStockItems?.length ?? 0) > 0 && (
         <section style={{ marginBottom: 26 }}>
-          <h3 style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <TriangleAlert onClick={() => onNavigate("catalogue")} style={{ cursor: "pointer" }} size={18} color="#b91c1c" /> Low-Stock Alerts ({data.lowStockItems?.length})
-          </h3>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+            <h3 style={{ display: "flex", alignItems: "center", gap: 8, margin: 0 }}>
+              <TriangleAlert size={18} color="#b91c1c" /> Low-Stock Alerts ({data.lowStockItems?.length})
+            </h3>
+            <button onClick={() => onNavigate("catalogue")}>View in Catalogue →</button>
+          </div>
           <table>
             <thead>
               <tr>
@@ -388,7 +573,7 @@ export default function DashboardPage({
             </thead>
             <tbody>
               {data.lowStockItems?.map((i) => (
-                <tr key={i.id} style={{ background: "#fef2f2" }}>
+                <tr key={i.id} className="clickable-row" onClick={() => onNavigate("catalogue")} style={{ background: "#fef2f2" }}>
                   <td><code>{i.sku}</code></td>
                   <td style={{ fontWeight: 600 }}>{i.name}</td>
                   <td>{i.categoryName}</td>
@@ -400,13 +585,16 @@ export default function DashboardPage({
           </table>
         </section>
       )}
- 
-      {/* PO & SUPPLIER DELIVERY TRACKER (Procurement / Store / Admin / Univ Approver) */}
+
+      {/* PO & SUPPLIER DELIVERY TRACKER (Clickable rows -> Procurement) */}
       {data.poSummary && (
         <section style={{ marginBottom: 26 }}>
-          <h3 style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <Truck onClick={() => onNavigate("procurement")} style={{ cursor: "pointer" }} size={18} color="#0f766e" /> Purchase Orders & Supplier Acknowledgements
-          </h3>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+            <h3 style={{ display: "flex", alignItems: "center", gap: 8, margin: 0 }}>
+              <Truck size={18} color="#0f766e" /> Purchase Orders & Supplier Acknowledgements
+            </h3>
+            <button onClick={() => onNavigate("procurement")}>Manage POs →</button>
+          </div>
           <table>
             <thead>
               <tr>
@@ -420,7 +608,7 @@ export default function DashboardPage({
             </thead>
             <tbody>
               {data.poSummary.recentOrders.map((p) => (
-                <tr key={p.id}>
+                <tr key={p.id} className="clickable-row" onClick={() => onNavigate("procurement")}>
                   <td style={{ fontWeight: 700 }}>{p.poNumber}</td>
                   <td>{p.supplierName}</td>
                   <td><StatusBadge status={p.status} /></td>
@@ -475,7 +663,7 @@ export default function DashboardPage({
               {data.usageBreakdown?.map((row) => {
                 const pct = Math.round((row.totalIssuedValue / maxUsageVal) * 100);
                 return (
-                  <tr key={row.id}>
+                  <tr key={row.id} className="clickable-row" onClick={() => onNavigate("requests")}>
                     <td style={{ fontWeight: 700 }}>{row.code}</td>
                     <td>{row.name}</td>
                     <td>{row.totalRequests}</td>
@@ -495,12 +683,15 @@ export default function DashboardPage({
         </section>
       )}
 
-      {/* ADMIN ONLY: Recent Security Audit Events */}
+      {/* ADMIN ONLY: Recent Security Audit Events (Clickable -> Audit Log) */}
       {user?.role === "ADMIN" && (data.recentAudits?.length ?? 0) > 0 && (
         <section>
-          <h3 style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <ShieldAlert size={18} color="#475569" /> Recent Security & System Events
-          </h3>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+            <h3 style={{ display: "flex", alignItems: "center", gap: 8, margin: 0 }}>
+              <ShieldAlert size={18} color="#475569" /> Recent Security & System Events
+            </h3>
+            <button onClick={() => onNavigate("audit")}>Full Audit Log →</button>
+          </div>
           <table>
             <thead>
               <tr>
@@ -512,7 +703,7 @@ export default function DashboardPage({
             </thead>
             <tbody>
               {data.recentAudits?.map((a) => (
-                <tr key={a.id}>
+                <tr key={a.id} className="clickable-row" onClick={() => onNavigate("audit")}>
                   <td>{new Date(a.createdAt).toLocaleString()}</td>
                   <td>{a.actor}</td>
                   <td><code>{a.action}</code></td>
@@ -528,44 +719,70 @@ export default function DashboardPage({
 }
 
 function KpiCard({
-
-
   label,
+  subtitle,
   value,
+  accent,
+  icon,
   highlight,
   formatLocale,
-  onClick ,
+  onClick,
 }: {
   label: string;
+  subtitle: string;
   value: number;
+  accent: string;
+  icon: ReactNode;
   highlight?: boolean;
   formatLocale?: boolean;
   onClick?: () => void;
-
 }) {
   return (
-    
     <div
-  onClick={onClick}
-  style={{
-    border: `1px solid ${highlight ? "#fca5a5" : "#e2e8f0"}`,
-    background: highlight ? "#fef2f2" : "#f8fafc",
-    borderRadius: 10,
-    padding: 14,
-    cursor: onClick ? "pointer" : "default",
-    
-  }}
->
-      <div style={{ fontSize: 12, color: "#64748b" }}>{label}</div>
-      <div style={{ fontSize: 24, fontWeight: 700, color: highlight ? "#b91c1c" : "#0f172a", marginTop: 4 }}>
+      className="kpi-card"
+      onClick={onClick}
+      style={{
+        border: `1px solid ${highlight ? "#fca5a5" : "#e2e8f0"}`,
+        borderTop: `4px solid ${accent}`,
+        background: highlight ? "#fef2f2" : "#ffffff",
+        borderRadius: 12,
+        padding: 16,
+        cursor: onClick ? "pointer" : "default",
+        boxShadow: "0 2px 6px rgba(15, 23, 42, 0.04)",
+        display: "grid",
+        gap: 8,
+      }}
+    >
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <span style={{ fontSize: 13, fontWeight: 600, color: "#475569" }}>{label}</span>
+        <span
+          style={{
+            width: 34,
+            height: 34,
+            borderRadius: 8,
+            background: `${accent}18`,
+            color: accent,
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          {icon}
+        </span>
+      </div>
+
+      <div style={{ fontSize: 28, fontWeight: 800, color: highlight ? "#b91c1c" : "#0f172a", lineHeight: 1.1 }}>
         {formatLocale ? value.toLocaleString() : value}
       </div>
-      
+
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12, color: "#64748b" }}>
+        <span>{subtitle}</span>
+        {onClick && <span style={{ color: accent, fontWeight: 700 }}>Open →</span>}
+      </div>
     </div>
-    
   );
 }
- 
+
 const exportBtnStyle: React.CSSProperties = {
   display: "inline-flex",
   alignItems: "center",
