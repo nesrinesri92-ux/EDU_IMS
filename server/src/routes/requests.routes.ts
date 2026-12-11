@@ -1,7 +1,8 @@
 import { Router } from "express";
 import { z } from "zod";
-import { Role } from "../generated/prisma/client.js";
+import { RequestPriority, Role } from "../generated/prisma/client.js";
 import { prisma } from "../lib/prisma.js";
+import { AppError } from "../lib/errors.js";
 import { recordAudit } from "../lib/audit.js";
 import { requireAuth, requireRoles } from "../middleware/auth.middleware.js";
 import {
@@ -16,6 +17,13 @@ import {
 
 const router = Router();
 router.use(requireAuth);
+
+router.use((req, _res, next) => {
+  if (req.user!.role === Role.SUPPLIER) {
+    return next(new AppError(403, "Suppliers cannot access internal department requests."));
+  }
+  next();
+});
 
 router.get("/settings", async (_req, res, next) => {
   try {
@@ -60,19 +68,19 @@ router.get("/", async (req, res, next) => {
   try {
     const user = req.user!;
 
-    // Scoped visibility based on role
+    // Strict scoping: DEPT_HEAD only sees their own department (never other depts or above)
     let whereClause: Record<string, unknown> = {};
     if (user.role === Role.STAFF) {
       whereClause = { requesterId: user.id };
-    } else if (user.role === Role.DEPT_HEAD && user.departmentId) {
-      whereClause = { departmentId: user.departmentId };
-    } else if (user.role === Role.COLLEGE_APPROVER && user.collegeId) {
-      whereClause = { collegeId: user.collegeId };
+    } else if (user.role === Role.DEPT_HEAD) {
+      whereClause = { departmentId: user.departmentId ?? "__none__" };
+    } else if (user.role === Role.COLLEGE_APPROVER) {
+      whereClause = { collegeId: user.collegeId ?? "__none__" };
     }
 
     const requests = await prisma.request.findMany({
       where: whereClause,
-      orderBy: { submittedAt: "desc" },
+      orderBy: [{ priority: "desc" }, { submittedAt: "desc" }],
       take: 100,
       include: {
         requester: { select: { id: true, username: true, fullName: true } },
@@ -109,6 +117,8 @@ router.get("/", async (req, res, next) => {
 
 const requestBodySchema = z.object({
   purpose: z.string().trim().min(5, "Please describe the purpose (min 5 chars)").max(400),
+  priority: z.enum(["LOW", "NORMAL", "URGENT"]).default("NORMAL"),
+  neededByDate: z.string().optional(),
   lines: z
     .array(
       z.object({
@@ -126,6 +136,8 @@ router.post("/", async (req, res, next) => {
     const created = await createRequest({
       requesterId: req.user!.id,
       purpose: input.purpose,
+      priority: input.priority as RequestPriority,
+      neededByDate: input.neededByDate,
       lines: input.lines,
     });
 
@@ -134,7 +146,7 @@ router.post("/", async (req, res, next) => {
       action: "REQUEST_SUBMITTED",
       entityType: "Request",
       entityId: created.id,
-      details: { requestNumber: created.requestNumber },
+      details: { requestNumber: created.requestNumber, priority: input.priority },
     });
 
     res.status(201).json({ request: created });
@@ -150,6 +162,8 @@ router.put("/:id/resubmit", async (req, res, next) => {
       requestId: String(req.params.id),
       requesterId: req.user!.id,
       purpose: input.purpose,
+      priority: input.priority as RequestPriority,
+      neededByDate: input.neededByDate,
       lines: input.lines,
     });
     res.json({ request: updated });

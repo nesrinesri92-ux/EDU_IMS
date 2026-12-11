@@ -3,4 +3,5 @@ dist/
 backups/
 .env
 server/src/generated/
+server/uploads/
 *.log

@@ -25,9 +25,24 @@ async function main() {
       description: "Inactivity auto-logout duration on shared PC.",
     },
     {
+      key: "UNIVERSITY_NAME",
+      value: "University Inventory System",
+      description: "Name of the university using the inventory system.",
+    },
+    {
+      key: "UNIVERSITY_LOGO_URL",
+      value: "https://d7umqicpi7263.cloudfront.net/img/product/f0500b82-2551-4584-9f55-ec8b9348084d.png",
+      description: "URL of the university logo for display in the inventory system.",
+    },
+    {
       key: "CURRENCY_CODE",
       value: "ETB",
       description: "Display currency for cost estimates and purchase orders.",
+    },
+    {
+      key: "SHOW_DEMO_ACCOUNTS",
+      value: "true",
+      description: "Show demo account quick-fill buttons on Login screen.",
     },
   ];
 
@@ -92,7 +107,37 @@ async function main() {
     }
   }
 
-  // 3. Users for all 7 Roles
+  // 3. Suppliers (created before users so SUPPLIER user can link to one)
+  const suppliers = [
+    {
+      name: "Addis Scientific & Lab Supplies PLC",
+      contactPerson: "Dawit Tesfaye",
+      phone: "+251-11-555-0101",
+      email: "sales@addisscientific.example",
+      address: "Bole Sub-City, Addis Ababa",
+    },
+    {
+      name: "Ethio Office & Tech Solutions",
+      contactPerson: "Sara Mekonnen",
+      phone: "+251-11-555-0202",
+      email: "orders@ethioofficetech.example",
+      address: "Kirkos Sub-City, Addis Ababa",
+    },
+  ];
+
+  for (const sup of suppliers) {
+    await prisma.supplier.upsert({
+      where: { name: sup.name },
+      update: {},
+      create: sup,
+    });
+  }
+
+  const primarySupplier = await prisma.supplier.findUniqueOrThrow({
+    where: { name: "Addis Scientific & Lab Supplies PLC" },
+  });
+
+  // 4. Demo Users for ALL 8 Roles (including SUPPLIER)
   const defaultPasswordHash = hashPassword("Inventory@2026");
 
   const userDefs = [
@@ -102,6 +147,7 @@ async function main() {
       role: Role.ADMIN,
       collegeId: null,
       departmentId: null,
+      supplierId: null,
     },
     {
       username: "storekeeper",
@@ -109,6 +155,7 @@ async function main() {
       role: Role.STORE_KEEPER,
       collegeId: null,
       departmentId: null,
+      supplierId: null,
     },
     {
       username: "procurement",
@@ -116,6 +163,7 @@ async function main() {
       role: Role.PROCUREMENT,
       collegeId: null,
       departmentId: null,
+      supplierId: null,
     },
     {
       username: "univ_approver",
@@ -123,6 +171,7 @@ async function main() {
       role: Role.UNIVERSITY_APPROVER,
       collegeId: null,
       departmentId: null,
+      supplierId: null,
     },
     {
       username: "cci_approver",
@@ -130,6 +179,7 @@ async function main() {
       role: Role.COLLEGE_APPROVER,
       collegeId: collegesByCode["CCI"],
       departmentId: null,
+      supplierId: null,
     },
     {
       username: "cs_head",
@@ -137,6 +187,7 @@ async function main() {
       role: Role.DEPT_HEAD,
       collegeId: collegesByCode["CCI"],
       departmentId: deptsByCode["CS"],
+      supplierId: null,
     },
     {
       username: "staff_cs",
@@ -144,6 +195,15 @@ async function main() {
       role: Role.STAFF,
       collegeId: collegesByCode["CCI"],
       departmentId: deptsByCode["CS"],
+      supplierId: null,
+    },
+    {
+      username: "supplier_lab",
+      fullName: "Dawit Tesfaye (Addis Scientific)",
+      role: Role.SUPPLIER,
+      collegeId: null,
+      departmentId: null,
+      supplierId: primarySupplier.id,
     },
   ];
 
@@ -151,16 +211,17 @@ async function main() {
   for (const u of userDefs) {
     const saved = await prisma.user.upsert({
       where: { username: u.username },
-      update: {},
+      update: { isDemoAccount: true, supplierId: u.supplierId },
       create: {
         ...u,
+        isDemoAccount: true,
         passwordHash: defaultPasswordHash,
       },
     });
     if (u.username === "admin") adminUserId = saved.id;
   }
 
-  // 4. Categories
+  // 5. Categories
   const categoryNames = [
     "Office Stationery",
     "Laboratory Consumables",
@@ -177,7 +238,7 @@ async function main() {
     categoriesByName[name] = cat.id;
   }
 
-  // 5. Sample Items + Initial Double-Entry Ledger Stock
+  // 6. Sample Items + Initial Double-Entry Ledger Stock
   const existingItems = await prisma.item.count();
   if (existingItems === 0) {
     const consumables = [
@@ -199,7 +260,7 @@ async function main() {
         unit: "pack",
         storageLocation: "Central Store - Rack A2",
         reorderLevel: 10,
-        initialStock: 8, // Intentionally below reorderLevel to demo low-stock alert!
+        initialStock: 8,
         estimatedUnitCost: "320.00",
         categoryId: categoriesByName["Office Stationery"],
       },
@@ -233,7 +294,6 @@ async function main() {
       });
     }
 
-    // Sample Asset Item (Laptops)
     const laptopItem = await prisma.item.create({
       data: {
         sku: "AST-LAP-001",
@@ -274,32 +334,6 @@ async function main() {
         },
       });
     }
-  }
-
-  // 6. Sample Suppliers
-  const suppliers = [
-    {
-      name: "Addis Scientific & Lab Supplies PLC",
-      contactPerson: "Dawit Tesfaye",
-      phone: "+251-11-555-0101",
-      email: "sales@addisscientific.example",
-      address: "Bole Sub-City, Addis Ababa",
-    },
-    {
-      name: "Ethio Office & Tech Solutions",
-      contactPerson: "Sara Mekonnen",
-      phone: "+251-11-555-0202",
-      email: "orders@ethioofficetech.example",
-      address: "Kirkos Sub-City, Addis Ababa",
-    },
-  ];
-
-  for (const sup of suppliers) {
-    await prisma.supplier.upsert({
-      where: { name: sup.name },
-      update: {},
-      create: sup,
-    });
   }
 
   console.log("Seed complete! Default password for all demo users: Inventory@2026");

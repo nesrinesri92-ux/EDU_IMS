@@ -2,23 +2,28 @@ import { Router } from "express";
 import { z } from "zod";
 import { Role } from "../generated/prisma/client.js";
 import { prisma } from "../lib/prisma.js";
+import { AppError } from "../lib/errors.js";
 import { recordAudit } from "../lib/audit.js";
 import { requireAuth, requireRoles } from "../middleware/auth.middleware.js";
 
 const router = Router();
 router.use(requireAuth);
 
-router.get("/", async (_req, res, next) => {
-  try {
-    const suppliers = await prisma.supplier.findMany({
-      orderBy: { name: "asc" },
-      include: { _count: { select: { purchaseOrders: true } } },
-    });
-    res.json({ suppliers });
-  } catch (err) {
-    next(err);
+router.get(
+  "/",
+  requireRoles(Role.ADMIN, Role.PROCUREMENT, Role.STORE_KEEPER, Role.UNIVERSITY_APPROVER),
+  async (_req, res, next) => {
+    try {
+      const suppliers = await prisma.supplier.findMany({
+        orderBy: { name: "asc" },
+        include: { _count: { select: { purchaseOrders: true } } },
+      });
+      res.json({ suppliers });
+    } catch (err) {
+      next(err);
+    }
   }
-});
+);
 
 const supplierSchema = z.object({
   name: z.string().trim().min(2).max(120),
@@ -60,7 +65,10 @@ router.post("/", requireRoles(Role.ADMIN, Role.PROCUREMENT), async (req, res, ne
 router.patch("/:id", requireRoles(Role.ADMIN, Role.PROCUREMENT), async (req, res, next) => {
   try {
     const id = String(req.params.id);
-    const input = supplierSchema.partial().extend({ isActive: z.boolean().optional() }).parse(req.body);
+    const input = supplierSchema
+      .partial()
+      .extend({ isActive: z.boolean().optional() })
+      .parse(req.body);
     const supplier = await prisma.supplier.update({
       where: { id },
       data: {
@@ -78,5 +86,95 @@ router.patch("/:id", requireRoles(Role.ADMIN, Role.PROCUREMENT), async (req, res
     next(err);
   }
 });
+
+// Supplier Portal: view ONLY POs addressed to this supplier
+router.get("/portal/orders", requireRoles(Role.SUPPLIER), async (req, res, next) => {
+  try {
+    if (!req.user!.supplierId) {
+      throw new AppError(400, "Account is not linked to a supplier profile.");
+    }
+
+    const orders = await prisma.purchaseOrder.findMany({
+      where: {
+        supplierId: req.user!.supplierId,
+        status: { not: "DRAFT" },
+      },
+      orderBy: { createdAt: "desc" },
+      include: {
+        supplier: { select: { id: true, name: true, phone: true, email: true } },
+        lines: {
+          include: {
+            item: { select: { sku: true, name: true, unit: true, type: true } },
+          },
+        },
+        receipts: {
+          orderBy: { receivedAt: "desc" },
+          include: {
+            receivedBy: { select: { fullName: true } },
+            stockMovements: {
+              select: { quantityDelta: true, reason: true, item: { select: { name: true } } },
+            },
+          },
+        },
+      },
+    });
+
+    res.json({
+      orders: orders.map((o) => ({
+        ...o,
+        totalCost: Number(o.totalCost),
+        lines: o.lines.map((l) => ({ ...l, unitCost: Number(l.unitCost) })),
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Supplier Portal: Acknowledge PO & set Delivery ETA
+router.post(
+  "/portal/orders/:id/acknowledge",
+  requireRoles(Role.SUPPLIER),
+  async (req, res, next) => {
+    try {
+      const id = String(req.params.id);
+      const { expectedDeliveryDate, dispatchNote } = z
+        .object({
+          expectedDeliveryDate: z.string().min(1, "Expected delivery date is required"),
+          dispatchNote: z.string().trim().min(2).max(300),
+        })
+        .parse(req.body);
+
+      const po = await prisma.purchaseOrder.findUnique({ where: { id } });
+      if (!po || po.supplierId !== req.user!.supplierId) {
+        throw new AppError(404, "Purchase Order not found for your supplier account.");
+      }
+      if (po.status !== "ORDERED" && po.status !== "PARTIALLY_RECEIVED") {
+        throw new AppError(409, `Cannot acknowledge a PO with status ${po.status}.`);
+      }
+
+      const updated = await prisma.purchaseOrder.update({
+        where: { id: po.id },
+        data: {
+          supplierAcknowledgedAt: new Date(),
+          supplierExpectedDelivery: new Date(expectedDeliveryDate),
+          supplierDispatchNote: dispatchNote,
+        },
+      });
+
+      await recordAudit({
+        actorId: req.user!.id,
+        action: "PO_ACKNOWLEDGED_BY_SUPPLIER",
+        entityType: "PurchaseOrder",
+        entityId: po.id,
+        details: { poNumber: po.poNumber, expectedDeliveryDate, dispatchNote },
+      });
+
+      res.json({ order: updated });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 export default router;

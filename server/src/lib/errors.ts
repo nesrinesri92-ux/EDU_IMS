@@ -41,7 +41,13 @@ export function errorHandler(
       return res.status(404).json({ error: "Record not found.", code: "NOT_FOUND" });
     }
   }
-
+if (typeof err === "object" && err !== null && "code" in err) {
+    const code = (err as { code?: string }).code;
+    if (code === "LIMIT_FILE_SIZE") {
+      return res.status(400).json({ error: "Image exceeds the 2 MB maximum size limit.", code: "FILE_TOO_LARGE" });
+    }
+    // ... existing P2002 / P2003 / P2025 checks
+  }
   console.error("Unhandled error:", err);
   return res.status(500).json({ error: "Internal server error", code: "INTERNAL_ERROR" });
 }

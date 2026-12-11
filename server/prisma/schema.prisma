@@ -17,6 +17,13 @@ enum Role {
   COLLEGE_APPROVER
   UNIVERSITY_APPROVER
   PROCUREMENT
+  SUPPLIER
+}
+
+enum RequestPriority {
+  LOW
+  NORMAL
+  URGENT
 }
 
 enum ItemType {
@@ -81,6 +88,20 @@ enum PurchaseOrderStatus {
   CANCELLED
 }
 
+enum MaintenanceCategory {
+  SERVICE_CARE
+  GARAGE_MAINTENANCE
+  REPAIR
+  INSPECTION
+}
+
+enum MaintenanceStatus {
+  OPEN
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
 // ==================== ORGANIZATION & AUTH ====================
 
 model College {
@@ -115,30 +136,38 @@ model User {
   username            String    @unique
   fullName            String
   email               String?   @unique
+  phone               String?
+  jobTitle            String?
+  avatarUrl           String?
   passwordHash        String
   role                Role
   isActive            Boolean   @default(true)
+  isDemoAccount       Boolean   @default(false)
   failedLoginAttempts Int       @default(0)
   lockedUntil         DateTime?
   lastLoginAt         DateTime?
   collegeId           String?
   departmentId        String?
+  supplierId          String?
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
-  college             College?        @relation(fields: [collegeId], references: [id], onDelete: SetNull)
-  department          Department?     @relation(fields: [departmentId], references: [id], onDelete: SetNull)
-  heldAssets          Asset[]         @relation("AssetHolder")
-  requests            Request[]       @relation("RequestRequester")
-  approvalActions     ApprovalStep[]  @relation("ApprovalActor")
-  stockMovements      StockMovement[] @relation("MovementActor")
-  purchaseOrders      PurchaseOrder[] @relation("POCreator")
-  goodsReceipts       GoodsReceipt[]  @relation("ReceiptActor")
-  auditLogs           AuditLog[]      @relation("AuditActor")
+  college             College?            @relation(fields: [collegeId], references: [id], onDelete: SetNull)
+  department          Department?         @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  supplier            Supplier?           @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  heldAssets          Asset[]             @relation("AssetHolder")
+  requests            Request[]           @relation("RequestRequester")
+  approvalActions     ApprovalStep[]      @relation("ApprovalActor")
+  stockMovements      StockMovement[]     @relation("MovementActor")
+  purchaseOrders      PurchaseOrder[]     @relation("POCreator")
+  goodsReceipts       GoodsReceipt[]      @relation("ReceiptActor")
+  maintenanceRecords  MaintenanceRecord[] @relation("MaintenanceLogger")
+  auditLogs           AuditLog[]          @relation("AuditActor")
 
   @@index([role])
   @@index([collegeId])
   @@index([departmentId])
+  @@index([supplierId])
 }
 
 // ==================== CATALOGUE & ASSETS ====================
@@ -157,6 +186,7 @@ model Item {
   sku               String   @unique
   name              String
   description       String?
+  imageUrl          String?
   type              ItemType
   unit              String   @default("pcs")
   storageLocation   String   @default("Central Store")
@@ -168,11 +198,12 @@ model Item {
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
-  category          Category            @relation(fields: [categoryId], references: [id], onDelete: Restrict)
-  assets            Asset[]
-  stockMovements    StockMovement[]
-  requestLines      RequestLine[]
-  poLines           PurchaseOrderLine[]
+  category           Category            @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  assets             Asset[]
+  stockMovements     StockMovement[]
+  requestLines       RequestLine[]
+  poLines            PurchaseOrderLine[]
+  maintenanceRecords MaintenanceRecord[]
 
   @@index([type])
   @@index([categoryId])
@@ -191,30 +222,62 @@ model Asset {
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
 
-  item            Item            @relation(fields: [itemId], references: [id], onDelete: Restrict)
-  currentHolder   User?           @relation("AssetHolder", fields: [currentHolderId], references: [id], onDelete: SetNull)
-  stockMovements  StockMovement[]
+  item               Item                @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  currentHolder      User?               @relation("AssetHolder", fields: [currentHolderId], references: [id], onDelete: SetNull)
+  stockMovements     StockMovement[]
+  maintenanceRecords MaintenanceRecord[]
 
   @@index([itemId])
   @@index([status])
   @@index([currentHolderId])
 }
 
+model MaintenanceRecord {
+  id                 String              @id @default(cuid())
+  recordNumber       String              @unique
+  category           MaintenanceCategory @default(SERVICE_CARE)
+  status             MaintenanceStatus   @default(OPEN)
+  itemId             String?
+  assetId            String?
+  vehicleOrUnitLabel String?
+  odometerOrHours    String?
+  issueDescription   String
+  actionTaken        String?
+  cost               Decimal             @default(0) @db.Decimal(12, 2)
+  performedByName    String?
+  serviceDate        DateTime            @default(now())
+  nextServiceDate    DateTime?
+  loggedById         String
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  item               Item?               @relation(fields: [itemId], references: [id], onDelete: SetNull)
+  asset              Asset?              @relation(fields: [assetId], references: [id], onDelete: SetNull)
+  loggedBy           User                @relation("MaintenanceLogger", fields: [loggedById], references: [id], onDelete: Restrict)
+
+  @@index([status])
+  @@index([category])
+  @@index([itemId])
+  @@index([assetId])
+}
+
 // ==================== REQUEST & APPROVAL ENGINE ====================
 
 model Request {
-  id                 String        @id @default(cuid())
-  requestNumber      String        @unique
+  id                 String          @id @default(cuid())
+  requestNumber      String          @unique
   purpose            String
-  status             RequestStatus @default(PENDING_DEPT_HEAD)
-  totalEstimatedCost Decimal       @default(0) @db.Decimal(12, 2)
+  priority           RequestPriority @default(NORMAL)
+  neededByDate       DateTime?
+  status             RequestStatus   @default(PENDING_DEPT_HEAD)
+  totalEstimatedCost Decimal         @default(0) @db.Decimal(12, 2)
   rejectionReason    String?
   requesterId        String
   collegeId          String
   departmentId       String
-  submittedAt        DateTime      @default(now())
+  submittedAt        DateTime        @default(now())
   completedAt        DateTime?
-  updatedAt          DateTime      @updatedAt
+  updatedAt          DateTime        @updatedAt
 
   requester          User            @relation("RequestRequester", fields: [requesterId], references: [id], onDelete: Restrict)
   college            College         @relation(fields: [collegeId], references: [id], onDelete: Restrict)
@@ -249,7 +312,7 @@ model RequestLine {
 model ApprovalStep {
   id        String           @id @default(cuid())
   requestId String
-  level     String           // e.g. STAFF, DEPT_HEAD, COLLEGE_APPROVER, UNIVERSITY_APPROVER
+  level     String
   decision  ApprovalDecision
   comment   String?
   actorId   String?
@@ -264,36 +327,40 @@ model ApprovalStep {
 // ==================== PROCUREMENT & SUPPLIERS ====================
 
 model Supplier {
-  id            String          @id @default(cuid())
-  name          String          @unique
-  contactPerson String?
-  phone         String?
-  email         String?
-  address       String?
-  tinNumber     String?
-  isActive      Boolean         @default(true)
-  createdAt     DateTime        @default(now())
-  updatedAt     DateTime        @updatedAt
+  id             String          @id @default(cuid())
+  name           String          @unique
+  contactPerson  String?
+  phone          String?
+  email          String?
+  address        String?
+  tinNumber      String?
+  isActive       Boolean         @default(true)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
 
+  users          User[]
   purchaseOrders PurchaseOrder[]
 }
 
 model PurchaseOrder {
-  id           String              @id @default(cuid())
-  poNumber     String              @unique
-  status       PurchaseOrderStatus @default(DRAFT)
-  totalCost    Decimal             @default(0) @db.Decimal(12, 2)
-  expectedDate DateTime?
-  notes        String?
-  supplierId   String
-  createdById  String
-  createdAt    DateTime            @default(now())
-  updatedAt    DateTime            @updatedAt
+  id                       String              @id @default(cuid())
+  poNumber                 String              @unique
+  status                   PurchaseOrderStatus @default(DRAFT)
+  totalCost                Decimal             @default(0) @db.Decimal(12, 2)
+  expectedDate             DateTime?
+  supplierAcknowledgedAt   DateTime?
+  supplierExpectedDelivery DateTime?
+  supplierDispatchNote     String?
+  notes                    String?
+  supplierId               String
+  createdById              String
+  createdAt                DateTime            @default(now())
+  updatedAt                DateTime            @updatedAt
 
-  supplier     Supplier            @relation(fields: [supplierId], references: [id], onDelete: Restrict)
-  createdBy    User                @relation("POCreator", fields: [createdById], references: [id], onDelete: Restrict)
-  lines        PurchaseOrderLine[]
-  receipts     GoodsReceipt[]
+  supplier                 Supplier            @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  createdBy                User                @relation("POCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  lines                    PurchaseOrderLine[]
+  receipts                 GoodsReceipt[]
 
   @@index([status])
   @@index([supplierId])
@@ -333,7 +400,7 @@ model StockMovement {
   itemId         String
   assetId        String?
   type           MovementType
-  quantityDelta  Int          // + for IN/RETURN, - for OUT/DAMAGE
+  quantityDelta  Int
   balanceAfter   Int
   reason         String
   performedById  String
@@ -354,7 +421,7 @@ model StockMovement {
 model AuditLog {
   id         String   @id @default(cuid())
   actorId    String?
-  action     String   // e.g. USER_CREATED, LOGIN_FAILED, SETTING_UPDATED
+  action     String
   entityType String
   entityId   String?
   details    Json?

@@ -8,6 +8,7 @@ interface AuthContextValue {
   logoutReason: string | null;
   login: (username: string, password: string) => Promise<void>;
   logout: (reason?: string) => Promise<void>;
+  refreshUser: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -29,7 +30,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoading(false);
     }
   }, []);
-useEffect(() => {
+
+  useEffect(() => {
+    loadSession();
+  }, [loadSession]);
+
+  useEffect(() => {
     const onExpired = () => {
       setUser(null);
       setLogoutReason("Your session expired. Please sign in again.");
@@ -37,9 +43,6 @@ useEffect(() => {
     window.addEventListener("auth:expired", onExpired);
     return () => window.removeEventListener("auth:expired", onExpired);
   }, []);
-  useEffect(() => {
-    loadSession();
-  }, [loadSession]);
 
   const logout = useCallback(async (reason?: string) => {
     await apiFetch("/api/auth/logout", { method: "POST" }).catch(() => {});
@@ -56,7 +59,6 @@ useEffect(() => {
     setUser(data.user);
   };
 
-  // Inactivity timer for shared-PC safety
   useEffect(() => {
     if (!user) return;
     const ms = autoLogoutMinutes * 60 * 1000;
@@ -80,7 +82,7 @@ useEffect(() => {
   }, [user, autoLogoutMinutes, logout]);
 
   return (
-    <AuthContext.Provider value={{ user, loading, logoutReason, login, logout }}>
+    <AuthContext.Provider value={{ user, loading, logoutReason, login, logout, refreshUser: loadSession }}>
       {children}
     </AuthContext.Provider>
   );

@@ -11,6 +11,19 @@ const STYLE_MAP: Record<string, { bg: string; fg: string; border: string; label?
   COMPLETED: { bg: "#dcfce7", fg: "#166534", border: "#bbf7d0", label: "Completed" },
   REJECTED: { bg: "#fee2e2", fg: "#991b1b", border: "#fecaca", label: "Rejected" },
   CANCELLED: { bg: "#f1f5f9", fg: "#475569", border: "#cbd5e1", label: "Cancelled" },
+  AVAILABLE: { bg: "#dcfce7", fg: "#166534", border: "#bbf7d0", label: "Available" },
+  ISSUED: { bg: "#dbeafe", fg: "#1e40af", border: "#bfdbfe", label: "Issued" },
+  MAINTENANCE: { bg: "#ffedd5", fg: "#9a3412", border: "#fed7aa", label: "Maintenance" },
+  RETIRED: { bg: "#f1f5f9", fg: "#475569", border: "#cbd5e1", label: "Retired" },
+  DRAFT: { bg: "#f1f5f9", fg: "#475569", border: "#cbd5e1", label: "Draft" },
+  ORDERED: { bg: "#dbeafe", fg: "#1e40af", border: "#bfdbfe", label: "Ordered" },
+  PARTIALLY_RECEIVED: { bg: "#e0e7ff", fg: "#3730a3", border: "#c7d2fe", label: "Partially Received" },
+  RECEIVED: { bg: "#dcfce7", fg: "#166534", border: "#bbf7d0", label: "Received" },
+  OPEN: { bg: "#fef3c7", fg: "#92400e", border: "#fde68a", label: "Open" },
+  IN_PROGRESS: { bg: "#dbeafe", fg: "#1e40af", border: "#bfdbfe", label: "In Progress" },
+  URGENT: { bg: "#fee2e2", fg: "#991b1b", border: "#fecaca", label: "URGENT" },
+  NORMAL: { bg: "#f1f5f9", fg: "#334155", border: "#cbd5e1", label: "Normal" },
+  LOW: { bg: "#f8fafc", fg: "#64748b", border: "#e2e8f0", label: "Low" },
 };
 
 export default function StatusBadge({ status }: { status: string }) {

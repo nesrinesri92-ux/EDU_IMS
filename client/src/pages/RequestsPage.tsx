@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Check, X, RotateCcw, Send, PackageCheck, Clock } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
+import StatusBadge from "../components/StatusBadge";
+import RequestStepper from "../components/RequestStepper";
 import type { AssetRecord, ItemRecord } from "../types";
 
 interface RequestLineItem {
@@ -34,6 +36,8 @@ interface RequestRecord {
   id: string;
   requestNumber: string;
   purpose: string;
+  priority: "LOW" | "NORMAL" | "URGENT";
+  neededByDate: string | null;
   status: string;
   totalEstimatedCost: number;
   rejectionReason: string | null;
@@ -59,6 +63,8 @@ export default function RequestsPage() {
   // Create/Edit Request Builder
   const [editingRequestId, setEditingRequestId] = useState<string | null>(null);
   const [purpose, setPurpose] = useState("");
+  const [priority, setPriority] = useState<"LOW" | "NORMAL" | "URGENT">("NORMAL");
+  const [neededByDate, setNeededByDate] = useState("");
   const [draftLines, setDraftLines] = useState<Array<{ itemId: string; quantityRequested: number }>>([]);
   const [pickItemId, setPickItemId] = useState("");
   const [pickQty, setPickQty] = useState("1");
@@ -134,21 +140,33 @@ export default function RequestsPage() {
     setMsg(null);
     setErr(null);
     try {
+      const payload = {
+        purpose,
+        priority,
+        neededByDate: neededByDate || undefined,
+        lines: draftLines,
+      };
       if (editingRequestId) {
         await apiFetch(`/api/requests/${editingRequestId}/resubmit`, {
           method: "PUT",
-          body: JSON.stringify({ purpose, lines: draftLines }),
+          body: JSON.stringify(payload),
         });
         setMsg("Request updated and resubmitted.");
       } else {
         await apiFetch("/api/requests", {
           method: "POST",
-          body: JSON.stringify({ purpose, lines: draftLines }),
+          body: JSON.stringify(payload),
         });
-        setMsg("Request submitted to your Department Head.");
+        setMsg(
+          user?.role === "DEPT_HEAD"
+            ? "Request submitted directly to College Approver (no self-approval)."
+            : "Request submitted to your Department Head."
+        );
       }
       setEditingRequestId(null);
       setPurpose("");
+      setPriority("NORMAL");
+      setNeededByDate("");
       setDraftLines([]);
       await loadAll();
     } catch (error) {
@@ -247,7 +265,7 @@ export default function RequestsPage() {
           <div style={{ fontSize: 13, color: "#64748b", marginTop: 4 }}>
             Small-request auto-skip limit (consumables only): <strong>{smallMaxCost.toLocaleString()} ETB</strong>
             {user?.role === "ADMIN" && (
-              <button onClick={updateSkipThreshold} style={{ marginLeft: 10, fontSize: 12, padding: "2px 8px", cursor: "pointer" }}>
+              <button onClick={updateSkipThreshold} style={{ marginLeft: 10, fontSize: 12, padding: "2px 8px" }}>
                 Edit Limit
               </button>
             )}
@@ -263,7 +281,6 @@ export default function RequestsPage() {
       {msg && <p style={{ color: "#15803d", background: "#dcfce7", padding: 10, borderRadius: 8 }}>{msg}</p>}
       {err && <p style={{ color: "#991b1b", background: "#fee2e2", padding: 10, borderRadius: 8 }}>{err}</p>}
 
-      {/* New / Edit Request Builder */}
       {(canCreate || editingRequestId) && (
         <form onSubmit={submitRequestForm} style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: 16, marginBottom: 22 }}>
           <div style={{ fontWeight: 600, marginBottom: 10 }}>
@@ -271,14 +288,7 @@ export default function RequestsPage() {
           </div>
 
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
-            
-            <select value={pickItemId} onChange={(e) => setPickItemId(e.target.value)} style={{ padding: 7, minWidth: 240 }}>
-              {items.map((i) => (
-                <option key={i.id} value={i.id}>
-                  [{i.type}] {i.name} — Stock: {i.currentStock} ({i.estimatedUnitCost} ETB)
-                </option>
-              ))}
-              <select value={pickItemId} onChange={(e) => setPickItemId(e.target.value)} style={{ padding: 7, minWidth: 240 }}>
+            <select value={pickItemId} onChange={(e) => setPickItemId(e.target.value)} style={{ minWidth: 240 }}>
               {items.length === 0 && <option value="">-- No items loaded --</option>}
               {items.map((i) => (
                 <option key={i.id} value={i.id}>
@@ -286,12 +296,21 @@ export default function RequestsPage() {
                 </option>
               ))}
             </select>
-            </select>
-            
-            <input type="number" min={1} value={pickQty} onChange={(e) => setPickQty(e.target.value)} style={{ padding: 7, width: 80 }} />
-            <button type="button" onClick={addDraftLine} style={{ padding: "7px 12px", cursor: "pointer" }}>
+            <input type="number" min={1} value={pickQty} onChange={(e) => setPickQty(e.target.value)} style={{ width: 80 }} />
+            <button type="button" onClick={addDraftLine}>
               + Add Line
             </button>
+            <select value={priority} onChange={(e) => setPriority(e.target.value as "LOW" | "NORMAL" | "URGENT")}>
+              <option value="LOW">Priority: LOW</option>
+              <option value="NORMAL">Priority: NORMAL</option>
+              <option value="URGENT">Priority: URGENT</option>
+            </select>
+            <input
+              type="date"
+              value={neededByDate}
+              onChange={(e) => setNeededByDate(e.target.value)}
+              title="Needed by date (optional)"
+            />
           </div>
 
           {draftLines.length > 0 && (
@@ -304,7 +323,7 @@ export default function RequestsPage() {
                     <button
                       type="button"
                       onClick={() => setDraftLines((prev) => prev.filter((x) => x.itemId !== dl.itemId))}
-                      style={{ marginLeft: 8, fontSize: 11, cursor: "pointer" }}
+                      style={{ marginLeft: 8, fontSize: 11, padding: "2px 8px" }}
                     >
                       Remove
                     </button>
@@ -320,12 +339,12 @@ export default function RequestsPage() {
               value={purpose}
               onChange={(e) => setPurpose(e.target.value)}
               required
-              style={{ flex: 1, padding: 8 }}
+              style={{ flex: 1 }}
             />
             <button
               type="submit"
               disabled={draftLines.length === 0}
-              style={{ padding: "8px 16px", background: "#1d4ed8", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 6 }}
+              style={{ background: "#1d4ed8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 6 }}
             >
               <Send size={15} /> {editingRequestId ? "Resubmit" : "Submit Request"}
             </button>
@@ -333,50 +352,61 @@ export default function RequestsPage() {
         </form>
       )}
 
-      {/* Requests Table */}
-      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+      <table>
         <thead>
-          <tr style={{ textAlign: "left", borderBottom: "2px solid #cbd5e1" }}>
-            <th style={{ padding: 8 }}>Request #</th>
-            <th style={{ padding: 8 }}>Requester / Dept</th>
-            <th style={{ padding: 8 }}>Purpose</th>
-            <th style={{ padding: 8 }}>Est. Cost</th>
-            <th style={{ padding: 8 }}>Status</th>
-            <th style={{ padding: 8 }}>Inspect</th>
+          <tr>
+            <th>Request #</th>
+            <th>Priority</th>
+            <th>Requester / Dept</th>
+            <th>Purpose</th>
+            <th>Est. Cost</th>
+            <th>Status</th>
+            <th>Inspect</th>
           </tr>
         </thead>
         <tbody>
           {visibleRequests.map((r) => (
-            <tr key={r.id} style={{ borderBottom: "1px solid #e2e8f0", background: needsMyAction(r) ? "#fefce8" : "transparent" }}>
-              <td style={{ padding: 8, fontWeight: 700 }}>{r.requestNumber}</td>
-              <td style={{ padding: 8 }}>
+            <tr key={r.id} style={{ background: needsMyAction(r) ? "#fefce8" : undefined }}>
+              <td style={{ fontWeight: 700 }}>{r.requestNumber}</td>
+              <td>
+                <span style={{ fontSize: 11, fontWeight: 700, color: r.priority === "URGENT" ? "#b91c1c" : "#475569" }}>
+                  {r.priority}
+                </span>
+              </td>
+              <td>
                 {r.requester.fullName}
                 <div style={{ fontSize: 12, color: "#64748b" }}>{r.college.code} / {r.department.name}</div>
               </td>
-              <td style={{ padding: 8 }}>{r.purpose}</td>
-              <td style={{ padding: 8 }}>{r.totalEstimatedCost.toLocaleString()} ETB</td>
-              <td style={{ padding: 8 }}>
-                <code>{r.status}</code>
-              </td>
-              <td style={{ padding: 8 }}>
-                <button onClick={() => setSelectedReq(r)} style={{ padding: "4px 10px", cursor: "pointer" }}>
-                  Open
-                </button>
+              <td>{r.purpose}</td>
+              <td>{r.totalEstimatedCost.toLocaleString()} ETB</td>
+              <td><StatusBadge status={r.status} /></td>
+              <td>
+                <button onClick={() => setSelectedReq(r)}>Open</button>
               </td>
             </tr>
           ))}
         </tbody>
       </table>
 
-      {/* Request Detail & Action Drawer */}
       {selectedReq && (
         <div style={{ marginTop: 24, border: "2px solid #cbd5e1", borderRadius: 10, padding: 18, background: "#f8fafc" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <h3 style={{ margin: 0 }}>{selectedReq.requestNumber} — <code>{selectedReq.status}</code></h3>
-            <button onClick={() => setSelectedReq(null)} style={{ padding: "4px 10px", cursor: "pointer" }}>Close</button>
-
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <h3 style={{ margin: 0 }}>{selectedReq.requestNumber}</h3>
+              <StatusBadge status={selectedReq.status} />
+              <code>{selectedReq.priority}</code>
+              {selectedReq.neededByDate && (
+                <span style={{ fontSize: 12, color: "#475569" }}>
+                  Needed by: {new Date(selectedReq.neededByDate).toLocaleDateString()}
+                </span>
+              )}
+            </div>
+            <button onClick={() => setSelectedReq(null)}>Close</button>
           </div>
+
+          <RequestStepper status={selectedReq.status} />
           <p style={{ color: "#475569", marginTop: 6 }}>{selectedReq.purpose}</p>
+
           {selectedReq.rejectionReason && (
             <p style={{ color: "#991b1b", background: "#fee2e2", padding: 8, borderRadius: 6 }}>
               Rejection Reason: {selectedReq.rejectionReason}
@@ -384,15 +414,15 @@ export default function RequestsPage() {
           )}
 
           <h4>Requested Items</h4>
-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, background: "#fff", marginBottom: 14 }}>
+          <table style={{ marginBottom: 14 }}>
             <thead>
-              <tr style={{ textAlign: "left", borderBottom: "2px solid #e2e8f0" }}>
-                <th style={{ padding: 8 }}>Item</th>
-                <th style={{ padding: 8 }}>Requested</th>
-                <th style={{ padding: 8 }}>Issued</th>
-                <th style={{ padding: 8 }}>Store Stock</th>
+              <tr>
+                <th>Item</th>
+                <th>Requested</th>
+                <th>Issued</th>
+                <th>Store Stock</th>
                 {isStore && ["APPROVED_FOR_STORE", "PARTIALLY_ISSUED", "READY_FOR_ISSUE"].includes(selectedReq.status) && (
-                  <th style={{ padding: 8 }}>Assign Serials (Assets)</th>
+                  <th>Assign Serials (Assets)</th>
                 )}
               </tr>
             </thead>
@@ -401,14 +431,13 @@ export default function RequestsPage() {
                 const remaining = l.quantityRequested - l.quantityIssued;
                 const matchingAssets = availableAssets.filter((a) => a.itemId === l.itemId);
                 return (
-                  <tr key={l.id} style={{ borderBottom: "1px solid #e2e8f0" }}>
-                    <td style={{ padding: 8 }}>{l.item.name} ({l.item.type})</td>
-                    <td style={{ padding: 8 }}>{l.quantityRequested} {l.item.unit}</td>
-                    <td style={{ padding: 8 }}>{l.quantityIssued} {l.item.unit}</td>
-                    <td style={{ padding: 8 }}>{l.item.currentStock} {l.item.unit}</td>
-
+                  <tr key={l.id}>
+                    <td>{l.item.name} ({l.item.type})</td>
+                    <td>{l.quantityRequested} {l.item.unit}</td>
+                    <td>{l.quantityIssued} {l.item.unit}</td>
+                    <td>{l.item.currentStock} {l.item.unit}</td>
                     {isStore && ["APPROVED_FOR_STORE", "PARTIALLY_ISSUED", "READY_FOR_ISSUE"].includes(selectedReq.status) && (
-                      <td style={{ padding: 8 }}>
+                      <td>
                         {l.item.type === "ASSET" && remaining > 0 ? (
                           <div style={{ display: "grid", gap: 4 }}>
                             {matchingAssets.map((a) => {
@@ -445,31 +474,25 @@ export default function RequestsPage() {
             </tbody>
           </table>
 
-          {/* Context-sensitive Action Buttons */}
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
-            {["PARTIALLY_ISSUED", "ISSUED_PENDING_CONFIRMATION", "COMPLETED"].includes(selectedReq.status) && (
-  <button onClick={() => window.print()} style={{ padding: "8px 14px", cursor: "pointer" }}>
-    Print Issue Voucher
-  </button>
-)}
             {((selectedReq.status === "PENDING_DEPT_HEAD" && user?.role === "DEPT_HEAD") ||
               (selectedReq.status === "PENDING_COLLEGE" && user?.role === "COLLEGE_APPROVER") ||
               (selectedReq.status === "PENDING_UNIVERSITY" && user?.role === "UNIVERSITY_APPROVER")) && (
               <>
-                <button onClick={() => handleDecision(selectedReq.id, "APPROVE")} style={{ padding: "8px 14px", background: "#15803d", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 5 }}>
+                <button onClick={() => handleDecision(selectedReq.id, "APPROVE")} style={{ background: "#15803d", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 5 }}>
                   <Check size={15} /> Approve
                 </button>
-                <button onClick={() => handleDecision(selectedReq.id, "RETURN")} style={{ padding: "8px 14px", background: "#d97706", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 5 }}>
+                <button onClick={() => handleDecision(selectedReq.id, "RETURN")} style={{ background: "#d97706", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 5 }}>
                   <RotateCcw size={15} /> Return for Changes
                 </button>
-                <button onClick={() => handleDecision(selectedReq.id, "REJECT")} style={{ padding: "8px 14px", background: "#b91c1c", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 5 }}>
+                <button onClick={() => handleDecision(selectedReq.id, "REJECT")} style={{ background: "#b91c1c", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 5 }}>
                   <X size={15} /> Reject
                 </button>
               </>
             )}
 
             {isStore && ["APPROVED_FOR_STORE", "PARTIALLY_ISSUED", "READY_FOR_ISSUE"].includes(selectedReq.status) && (
-              <button onClick={() => handleStoreFulfill(selectedReq.id)} style={{ padding: "8px 14px", background: "#1d4ed8", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <button onClick={() => handleStoreFulfill(selectedReq.id)} style={{ background: "#1d4ed8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 6 }}>
                 <PackageCheck size={15} /> Check Stock & Issue Available
               </button>
             )}
@@ -479,26 +502,30 @@ export default function RequestsPage() {
                 onClick={() => {
                   setEditingRequestId(selectedReq.id);
                   setPurpose(selectedReq.purpose);
+                  setPriority(selectedReq.priority);
+                  setNeededByDate(selectedReq.neededByDate ? selectedReq.neededByDate.slice(0, 10) : "");
                   setDraftLines(selectedReq.lines.map((l) => ({ itemId: l.itemId, quantityRequested: l.quantityRequested })));
                 }}
-                style={{ padding: "8px 14px", background: "#1d4ed8", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer" }}
+                style={{ background: "#1d4ed8", color: "#fff", border: "none" }}
               >
                 Load into Form to Edit & Resubmit
               </button>
             )}
 
             {selectedReq.status === "ISSUED_PENDING_CONFIRMATION" && selectedReq.requesterId === user?.id && (
-              <button onClick={() => handleConfirmReceipt(selectedReq.id)} style={{ padding: "8px 14px", background: "#15803d", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer" }}>
+              <button onClick={() => handleConfirmReceipt(selectedReq.id)} style={{ background: "#15803d", color: "#fff", border: "none" }}>
                 Confirm Physical Receipt
               </button>
             )}
 
             {["PENDING_DEPT_HEAD", "PENDING_COLLEGE", "PENDING_UNIVERSITY", "CHANGES_REQUESTED"].includes(selectedReq.status) &&
               selectedReq.requesterId === user?.id && (
-                <button onClick={() => handleCancel(selectedReq.id)} style={{ padding: "8px 14px", cursor: "pointer" }}>
-                  Cancel Request
-                </button>
+                <button onClick={() => handleCancel(selectedReq.id)}>Cancel Request</button>
               )}
+
+            {["PARTIALLY_ISSUED", "ISSUED_PENDING_CONFIRMATION", "COMPLETED"].includes(selectedReq.status) && (
+              <button onClick={() => window.print()}>Print Issue Voucher</button>
+            )}
           </div>
 
           <h4 style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>

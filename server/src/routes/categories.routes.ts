@@ -7,7 +7,17 @@ import { requireAuth, requireRoles } from "../middleware/auth.middleware.js";
 
 const router = Router();
 router.use(requireAuth);
-
+router.use(
+  requireRoles(
+    Role.ADMIN,
+    Role.STORE_KEEPER,
+    Role.STAFF,
+    Role.DEPT_HEAD,
+    Role.COLLEGE_APPROVER,
+    Role.UNIVERSITY_APPROVER,
+    Role.PROCUREMENT
+  )
+);
 router.get("/", async (_req, res, next) => {
   try {
     const categories = await prisma.category.findMany({

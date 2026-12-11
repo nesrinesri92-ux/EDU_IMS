@@ -6,6 +6,7 @@ import { signAuthToken } from "../lib/jwt.js";
 import { AppError } from "../lib/errors.js";
 import { recordAudit } from "../lib/audit.js";
 import { AUTH_COOKIE_NAME, requireAuth } from "../middleware/auth.middleware.js";
+import { removeStoredImageIfLocal } from "../services/upload.service.js";
 
 const router = Router();
 
@@ -19,12 +20,91 @@ const changePasswordSchema = z.object({
   newPassword: z.string().min(8, "New password must be at least 8 characters"),
 });
 
+const updateProfileSchema = z.object({
+  fullName: z.string().trim().min(2).max(100),
+  email: z.string().trim().email("Invalid email").nullable().optional().or(z.literal("")),
+  phone: z.string().trim().max(40).nullable().optional(),
+  jobTitle: z.string().trim().max(80).nullable().optional(),
+  avatarUrl: z.string().nullable().optional(),
+});
+
+function formatUserResponse(user: {
+  id: string;
+  username: string;
+  fullName: string;
+  email: string | null;
+  phone: string | null;
+  jobTitle: string | null;
+  avatarUrl: string | null;
+  role: string;
+  college: { id: string; code: string; name: string } | null;
+  department: { id: string; code: string; name: string } | null;
+  supplier: { id: string; name: string } | null;
+}) {
+  return {
+    id: user.id,
+    username: user.username,
+    fullName: user.fullName,
+    email: user.email,
+    phone: user.phone ?? null,
+    jobTitle: user.jobTitle ?? null,
+    avatarUrl: user.avatarUrl ?? null,
+    role: user.role,
+    college: user.college ? { id: user.college.id, code: user.college.code, name: user.college.name } : null,
+    department: user.department ? { id: user.department.id, code: user.department.code, name: user.department.name } : null,
+    supplier: user.supplier ? { id: user.supplier.id, name: user.supplier.name } : null,
+  };
+}
+
+router.get("/branding", async (_req, res, next) => {
+  try {
+    const settings = await prisma.systemSetting.findMany({
+      where: { key: { in: ["UNIVERSITY_NAME", "UNIVERSITY_LOGO_URL"] } },
+    });
+    const map = new Map(settings.map((s) => [s.key, s.value]));
+    res.json({
+      universityName: map.get("UNIVERSITY_NAME") || "University Inventory System",
+      logoUrl: map.get("UNIVERSITY_LOGO_URL") || null,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/demo-accounts", async (_req, res, next) => {
+  try {
+    const setting = await prisma.systemSetting.findUnique({
+      where: { key: "SHOW_DEMO_ACCOUNTS" },
+    });
+    if (setting?.value === "false") {
+      return res.json({ accounts: [] });
+    }
+
+    const users = await prisma.user.findMany({
+      where: { isActive: true, isDemoAccount: true },
+      orderBy: [{ role: "asc" }, { username: "asc" }],
+      select: {
+        username: true,
+        fullName: true,
+        role: true,
+        college: { select: { code: true } },
+        department: { select: { name: true } },
+        supplier: { select: { name: true } },
+      },
+    });
+
+    res.json({ accounts: users });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post("/login", async (req, res, next) => {
   try {
     const { username, password } = loginSchema.parse(req.body);
     const user = await prisma.user.findUnique({
       where: { username },
-      include: { college: true, department: true },
+      include: { college: true, department: true, supplier: true },
     });
 
     if (!user) {
@@ -75,11 +155,11 @@ router.post("/login", async (req, res, next) => {
 
     const token = signAuthToken(user.id);
     res.cookie(AUTH_COOKIE_NAME, token, {
-   httpOnly: true,
-   sameSite: "lax",
-   secure: false,
-   maxAge: 8 * 60 * 60 * 1000, // 8 hours in ms
- });
+      httpOnly: true,
+      sameSite: "lax",
+      secure: false,
+      maxAge: 8 * 60 * 60 * 1000,
+    });
 
     await recordAudit({
       actorId: user.id,
@@ -88,23 +168,13 @@ router.post("/login", async (req, res, next) => {
       entityId: user.id,
     });
 
-    res.json({
-      user: {
-        id: user.id,
-        username: user.username,
-        fullName: user.fullName,
-        email: user.email,
-        role: user.role,
-        college: user.college ? { id: user.college.id, code: user.college.code, name: user.college.name } : null,
-        department: user.department ? { id: user.department.id, code: user.department.code, name: user.department.name } : null,
-      },
-    });
+    res.json({ user: formatUserResponse(user) });
   } catch (err) {
     next(err);
   }
 });
 
-router.post("/logout", async (req, res) => {
+router.post("/logout", (_req, res) => {
   res.clearCookie(AUTH_COOKIE_NAME);
   res.json({ ok: true });
 });
@@ -114,23 +184,52 @@ router.get("/me", requireAuth, async (req, res, next) => {
     const [user, timeoutSetting] = await Promise.all([
       prisma.user.findUniqueOrThrow({
         where: { id: req.user!.id },
-        include: { college: true, department: true },
+        include: { college: true, department: true, supplier: true },
       }),
       prisma.systemSetting.findUnique({ where: { key: "AUTO_LOGOUT_MINUTES" } }),
     ]);
 
     res.json({
-      user: {
-        id: user.id,
-        username: user.username,
-        fullName: user.fullName,
-        email: user.email,
-        role: user.role,
-        college: user.college ? { id: user.college.id, code: user.college.code, name: user.college.name } : null,
-        department: user.department ? { id: user.department.id, code: user.department.code, name: user.department.name } : null,
-      },
+      user: formatUserResponse(user),
       autoLogoutMinutes: Number(timeoutSetting?.value ?? 15),
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch("/profile", requireAuth, async (req, res, next) => {
+  try {
+    const input = updateProfileSchema.parse(req.body);
+    const existing = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id } });
+
+    const nextAvatar =
+      input.avatarUrl !== undefined ? input.avatarUrl || null : existing.avatarUrl;
+
+    if (input.avatarUrl !== undefined && existing.avatarUrl && existing.avatarUrl !== nextAvatar) {
+      removeStoredImageIfLocal(existing.avatarUrl);
+    }
+
+    const updated = await prisma.user.update({
+      where: { id: existing.id },
+      data: {
+        fullName: input.fullName,
+        email: input.email ? input.email : null,
+        phone: input.phone || null,
+        jobTitle: input.jobTitle || null,
+        avatarUrl: nextAvatar,
+      },
+      include: { college: true, department: true, supplier: true },
+    });
+
+    await recordAudit({
+      actorId: existing.id,
+      action: "PROFILE_UPDATED",
+      entityType: "User",
+      entityId: existing.id,
+    });
+
+    res.json({ user: formatUserResponse(updated) });
   } catch (err) {
     next(err);
   }

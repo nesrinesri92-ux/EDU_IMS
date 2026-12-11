@@ -2,6 +2,7 @@ import {
   ApprovalDecision,
   ItemType,
   MovementType,
+  RequestPriority,
   RequestStatus,
   Role,
 } from "../generated/prisma/client.js";
@@ -44,6 +45,8 @@ export async function getSmallRequestMaxCost(): Promise<number> {
 export async function createRequest(params: {
   requesterId: string;
   purpose: string;
+  priority?: RequestPriority;
+  neededByDate?: string;
   lines: Array<{ itemId: string; quantityRequested: number; notes?: string }>;
 }) {
   const requester = await prisma.user.findUnique({
@@ -56,7 +59,6 @@ export async function createRequest(params: {
     );
   }
 
-  // Validate items & compute total estimated cost from catalog
   const itemIds = params.lines.map((l) => l.itemId);
   const items = await prisma.item.findMany({
     where: { id: { in: itemIds }, isActive: true },
@@ -72,6 +74,35 @@ export async function createRequest(params: {
     totalCost += Number(item.estimatedUnitCost) * line.quantityRequested;
   }
 
+  // Segregation of duties: if a DEPT_HEAD submits their own request, route to PENDING_COLLEGE
+  const submittedByHead = requester.role === Role.DEPT_HEAD;
+  const initialStatus = submittedByHead
+    ? RequestStatus.PENDING_COLLEGE
+    : RequestStatus.PENDING_DEPT_HEAD;
+
+  const initialSteps: Array<{
+    level: string;
+    decision: ApprovalDecision;
+    actorId: string;
+    comment: string | null;
+  }> = [
+    {
+      level: requester.role,
+      decision: ApprovalDecision.SUBMITTED,
+      actorId: requester.id,
+      comment: params.purpose,
+    },
+  ];
+
+  if (submittedByHead) {
+    initialSteps.push({
+      level: "DEPT_HEAD",
+      decision: ApprovalDecision.SKIPPED,
+      actorId: requester.id,
+      comment: "Submitted by Department Head; routed to College Approver (no self-approval).",
+    });
+  }
+
   return prisma.$transaction(async (tx) => {
     const count = await tx.request.count();
     const requestNumber = `REQ-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`;
@@ -80,7 +111,9 @@ export async function createRequest(params: {
       data: {
         requestNumber,
         purpose: params.purpose,
-        status: RequestStatus.PENDING_DEPT_HEAD,
+        priority: params.priority ?? RequestPriority.NORMAL,
+        neededByDate: params.neededByDate ? new Date(params.neededByDate) : null,
+        status: initialStatus,
         totalEstimatedCost: totalCost.toFixed(2),
         requesterId: requester.id,
         collegeId: requester.collegeId!,
@@ -94,12 +127,7 @@ export async function createRequest(params: {
           })),
         },
         approvalSteps: {
-          create: {
-            level: "STAFF",
-            decision: ApprovalDecision.SUBMITTED,
-            actorId: requester.id,
-            comment: params.purpose,
-          },
+          create: initialSteps,
         },
       },
       include: { lines: true, approvalSteps: true },
@@ -113,10 +141,13 @@ export async function resubmitRequest(params: {
   requestId: string;
   requesterId: string;
   purpose: string;
+  priority?: RequestPriority;
+  neededByDate?: string;
   lines: Array<{ itemId: string; quantityRequested: number; notes?: string }>;
 }) {
   const existing = await prisma.request.findUnique({
     where: { id: params.requestId },
+    include: { requester: true },
   });
   if (!existing) throw new AppError(404, "Request not found.");
   if (existing.requesterId !== params.requesterId) {
@@ -140,6 +171,11 @@ export async function resubmitRequest(params: {
     totalCost += Number(itemMap.get(line.itemId)!.estimatedUnitCost) * line.quantityRequested;
   }
 
+  const nextStatus =
+    existing.requester.role === Role.DEPT_HEAD
+      ? RequestStatus.PENDING_COLLEGE
+      : RequestStatus.PENDING_DEPT_HEAD;
+
   return prisma.$transaction(async (tx) => {
     await tx.requestLine.deleteMany({ where: { requestId: existing.id } });
 
@@ -147,7 +183,14 @@ export async function resubmitRequest(params: {
       where: { id: existing.id },
       data: {
         purpose: params.purpose,
-        status: RequestStatus.PENDING_DEPT_HEAD,
+        priority: params.priority ?? existing.priority,
+        neededByDate:
+          params.neededByDate !== undefined
+            ? params.neededByDate
+              ? new Date(params.neededByDate)
+              : null
+            : existing.neededByDate,
+        status: nextStatus,
         totalEstimatedCost: totalCost.toFixed(2),
         lines: {
           create: params.lines.map((l) => ({
@@ -159,7 +202,7 @@ export async function resubmitRequest(params: {
         },
         approvalSteps: {
           create: {
-            level: "STAFF",
+            level: existing.requester.role,
             decision: ApprovalDecision.RESUBMITTED,
             actorId: params.requesterId,
             comment: "Updated and resubmitted for approval.",
@@ -192,7 +235,6 @@ export async function actOnApproval(params: {
 
   if (!reqRecord) throw new AppError(404, "Request not found.");
 
-  // Verify actor matches current approval stage & org scope
   let currentLevel = "";
   if (reqRecord.status === RequestStatus.PENDING_DEPT_HEAD) {
     if (
@@ -368,10 +410,6 @@ export async function cancelRequest(requestId: string, requesterId: string) {
   });
 }
 
-/**
- * Store Keeper checks available stock and issues what is on hand.
- * Any shortfall moves the request to PARTIALLY_ISSUED or AWAITING_PROCUREMENT.
- */
 export async function processStoreFulfillment(params: {
   requestId: string;
   storeKeeperId: string;
@@ -435,7 +473,6 @@ export async function processStoreFulfillment(params: {
         totalIssuedAcrossAllLines += newIssued;
         totalRemainingAcrossAllLines += line.quantityRequested - newIssued;
       } else {
-        // ASSET line: issue specific selected serial units
         const chosenAssetIds = params.selectedAssetIdsByLine?.[line.id] ?? [];
         if (chosenAssetIds.length > remaining) {
           throw new AppError(400, `Too many assets selected for ${line.item.name}.`);

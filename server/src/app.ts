@@ -18,6 +18,9 @@ import requestRoutes from "./routes/requests.routes.js";
 import supplierRoutes from "./routes/suppliers.routes.js";
 import procurementRoutes from "./routes/procurement.routes.js";
 import reportRoutes from "./routes/reports.routes.js";
+import uploadRoutes from "./routes/uploads.routes.js";
+import maintenanceRoutes from "./routes/maintenance.routes.js";
+import { UPLOADS_ROOT } from "./services/upload.service.js";
 
 const app = express();
 
@@ -54,6 +57,8 @@ app.use("/api/requests", requestRoutes);
 app.use("/api/suppliers", supplierRoutes);
 app.use("/api/procurement", procurementRoutes);
 app.use("/api/reports", reportRoutes);
+app.use("/api/uploads", uploadRoutes);
+app.use("/api/maintenance", maintenanceRoutes);
 
 // 4. Production frontend serving
 const __dirname = path.dirname(fileURLToPath(import.meta.url));

@@ -5,23 +5,34 @@ import { prisma } from "../lib/prisma.js";
 import { AppError } from "../lib/errors.js";
 import { recordAudit } from "../lib/audit.js";
 import { requireAuth, requireRoles } from "../middleware/auth.middleware.js";
+import { normalizeOptionalImageUrl, removeStoredImageIfLocal } from "../services/upload.service.js";
 
 const router = Router();
 router.use(requireAuth);
+
+router.use((req, _res, next) => {
+  if (req.user!.role === Role.SUPPLIER) {
+    return next(new AppError(403, "Suppliers cannot access internal university catalogue."));
+  }
+  next();
+});
 
 router.get("/", async (req, res, next) => {
   try {
     const search = typeof req.query.search === "string" ? req.query.search.trim() : "";
     const categoryId = typeof req.query.categoryId === "string" ? req.query.categoryId : "";
-    const type = typeof req.query.type === "string" ? req.query.type : "";
+    const typeParam = typeof req.query.type === "string" ? req.query.type : "";
     const lowStockOnly = req.query.lowStockOnly === "true";
     const includeInactive = req.query.includeInactive === "true";
+
+    const typeFilter =
+      typeParam === ItemType.CONSUMABLE || typeParam === ItemType.ASSET ? typeParam : undefined;
 
     const items = await prisma.item.findMany({
       where: {
         ...(includeInactive ? {} : { isActive: true }),
         ...(categoryId ? { categoryId } : {}),
-        ...(type === ItemType.CONSUMABLE || type === ItemType.ASSET ? { type } : {}),
+        ...(typeFilter ? { type: typeFilter } : {}),
         ...(search
           ? {
               OR: [
@@ -64,7 +75,7 @@ router.get("/:id", async (req, res, next) => {
           orderBy: { assetTag: "asc" },
           include: {
             currentHolder: {
-              select: { id: true, username: true, fullName: true },
+              select: { id: true, username: true, fullName: true, avatarUrl: true },
             },
           },
         },
@@ -89,12 +100,13 @@ const createItemSchema = z.object({
   sku: z.string().trim().min(2).max(40).transform((v) => v.toUpperCase()),
   name: z.string().trim().min(2).max(120),
   description: z.string().trim().max(400).optional(),
-  type: z.nativeEnum(ItemType),
+  imageUrl: z.string().nullable().optional(),
+  type: z.enum(["CONSUMABLE", "ASSET"]),
   unit: z.string().trim().min(1).max(30).default("pcs"),
   storageLocation: z.string().trim().min(2).max(100).default("Central Store"),
   reorderLevel: z.coerce.number().int().min(0).default(5),
   estimatedUnitCost: z.coerce.number().min(0).default(0),
-  categoryId: z.string().min(1),
+  categoryId: z.string().min(1, "Please select a category"),
   openingStock: z.coerce.number().int().min(0).default(0),
 });
 
@@ -109,12 +121,16 @@ router.post("/", requireRoles(Role.ADMIN, Role.STORE_KEEPER), async (req, res, n
       );
     }
 
+    const category = await prisma.category.findUnique({ where: { id: input.categoryId } });
+    if (!category) throw new AppError(400, "Selected category does not exist.");
+
     const created = await prisma.$transaction(async (tx) => {
       const item = await tx.item.create({
         data: {
           sku: input.sku,
           name: input.name,
           description: input.description || null,
+          imageUrl: normalizeOptionalImageUrl(input.imageUrl),
           type: input.type,
           unit: input.unit,
           storageLocation: input.storageLocation,
@@ -149,7 +165,9 @@ router.post("/", requireRoles(Role.ADMIN, Role.STORE_KEEPER), async (req, res, n
       details: { sku: created.sku, type: created.type, openingStock: input.openingStock },
     });
 
-    res.status(201).json({ item: { ...created, estimatedUnitCost: Number(created.estimatedUnitCost) } });
+    res.status(201).json({
+      item: { ...created, estimatedUnitCost: Number(created.estimatedUnitCost) },
+    });
   } catch (err) {
     next(err);
   }
@@ -158,6 +176,7 @@ router.post("/", requireRoles(Role.ADMIN, Role.STORE_KEEPER), async (req, res, n
 const updateItemSchema = z.object({
   name: z.string().trim().min(2).max(120).optional(),
   description: z.string().trim().max(400).nullable().optional(),
+  imageUrl: z.string().nullable().optional(),
   unit: z.string().trim().min(1).max(30).optional(),
   storageLocation: z.string().trim().min(2).max(100).optional(),
   reorderLevel: z.coerce.number().int().min(0).optional(),
@@ -171,12 +190,28 @@ router.patch("/:id", requireRoles(Role.ADMIN, Role.STORE_KEEPER), async (req, re
     const id = String(req.params.id);
     const input = updateItemSchema.parse(req.body);
 
+    const existing = await prisma.item.findUniqueOrThrow({ where: { id } });
+    const nextImageUrl =
+      input.imageUrl !== undefined ? normalizeOptionalImageUrl(input.imageUrl) : existing.imageUrl;
+
+    if (input.imageUrl !== undefined && existing.imageUrl && existing.imageUrl !== nextImageUrl) {
+      removeStoredImageIfLocal(existing.imageUrl);
+    }
+
     const updated = await prisma.item.update({
       where: { id },
       data: {
-        ...input,
-        estimatedUnitCost:
-          input.estimatedUnitCost !== undefined ? input.estimatedUnitCost.toFixed(2) : undefined,
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.description !== undefined ? { description: input.description } : {}),
+        ...(input.imageUrl !== undefined ? { imageUrl: nextImageUrl } : {}),
+        ...(input.unit !== undefined ? { unit: input.unit } : {}),
+        ...(input.storageLocation !== undefined ? { storageLocation: input.storageLocation } : {}),
+        ...(input.reorderLevel !== undefined ? { reorderLevel: input.reorderLevel } : {}),
+        ...(input.estimatedUnitCost !== undefined
+          ? { estimatedUnitCost: input.estimatedUnitCost.toFixed(2) }
+          : {}),
+        ...(input.categoryId !== undefined ? { categoryId: input.categoryId } : {}),
+        ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
       },
     });
 
@@ -188,7 +223,9 @@ router.patch("/:id", requireRoles(Role.ADMIN, Role.STORE_KEEPER), async (req, re
       details: input as Record<string, unknown>,
     });
 
-    res.json({ item: { ...updated, estimatedUnitCost: Number(updated.estimatedUnitCost) } });
+    res.json({
+      item: { ...updated, estimatedUnitCost: Number(updated.estimatedUnitCost) },
+    });
   } catch (err) {
     next(err);
   }

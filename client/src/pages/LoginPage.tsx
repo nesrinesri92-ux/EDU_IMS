@@ -1,23 +1,39 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Lock, LogIn } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 
-const DEMO_USERS = [
-  "admin",
-  "storekeeper",
-  "procurement",
-  "univ_approver",
-  "cci_approver",
-  "cs_head",
-  "staff_cs",
-];
+interface DemoAccount {
+  username: string;
+  fullName: string;
+  role: string;
+  college: { code: string } | null;
+  department: { name: string } | null;
+  supplier: { name: string } | null;
+}
 
 export default function LoginPage() {
   const { login, logoutReason } = useAuth();
+  const [universityName, setUniversityName] = useState("University Inventory System");
+  const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [demoAccounts, setDemoAccounts] = useState<DemoAccount[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/auth/demo-accounts")
+      .then((r) => r.json())
+      .then((d) => setDemoAccounts(d.accounts ?? []))
+      .catch(() => {});
+    fetch("/api/auth/branding")
+      .then((r) => r.json())
+      .then((b) => {
+        if (b.universityName) setUniversityName(b.universityName);
+        setLogoUrl(b.logoUrl ?? null);
+      })
+      .catch(() => {});
+  }, []);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -33,14 +49,18 @@ export default function LoginPage() {
   };
 
   return (
-    <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", background: "#f1f5f9", fontFamily: "system-ui, sans-serif", padding: 16 }}>
-      <div style={{ width: "100%", maxWidth: 420, background: "#fff", borderRadius: 12, padding: 28, boxShadow: "0 4px 20px rgba(0,0,0,0.08)" }}>
+    <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", background: "#f1f5f9", padding: 16 }}>
+      <div style={{ width: "100%", maxWidth: 460, background: "#fff", borderRadius: 12, padding: 28, boxShadow: "0 4px 20px rgba(0,0,0,0.08)" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
-          <Lock size={22} color="#1d4ed8" />
-          <h1 style={{ fontSize: 20, margin: 0 }}>University Inventory System</h1>
+          {logoUrl ? (
+            <img src={logoUrl} alt={universityName} style={{ width: 38, height: 38, objectFit: "contain", borderRadius: 6 }} />
+          ) : (
+            <Lock size={22} color="#1d4ed8" />
+          )}
+          <h1 style={{ fontSize: 20, margin: 0 }}>{universityName}</h1>
         </div>
         <p style={{ color: "#64748b", fontSize: 14, marginTop: 0, marginBottom: 20 }}>
-          Sign in with your assigned university inventory account
+          Sign in with your assigned university or supplier account
         </p>
 
         {logoutReason && (
@@ -63,7 +83,6 @@ export default function LoginPage() {
               onChange={(e) => setUsername(e.target.value)}
               required
               autoFocus
-              style={{ padding: "10px 12px", borderRadius: 8, border: "1px solid #cbd5e1", fontSize: 14 }}
             />
           </label>
 
@@ -74,7 +93,6 @@ export default function LoginPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
-              style={{ padding: "10px 12px", borderRadius: 8, border: "1px solid #cbd5e1", fontSize: 14 }}
             />
           </label>
 
@@ -83,12 +101,10 @@ export default function LoginPage() {
             disabled={submitting}
             style={{
               padding: "10px 16px",
-              borderRadius: 8,
-              border: "none",
               background: "#1d4ed8",
               color: "#fff",
+              border: "none",
               fontWeight: 600,
-              cursor: "pointer",
               display: "inline-flex",
               justifyContent: "center",
               alignItems: "center",
@@ -99,26 +115,30 @@ export default function LoginPage() {
           </button>
         </form>
 
-        <div style={{ marginTop: 20, paddingTop: 16, borderTop: "1px solid #e2e8f0" }}>
-          <p style={{ fontSize: 12, color: "#64748b", margin: "0 0 8px" }}>
-            Demo accounts (click to fill, password: <code>Inventory@2026</code>):
-          </p>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {DEMO_USERS.map((u) => (
-              <button
-                key={u}
-                type="button"
-                onClick={() => {
-                  setUsername(u);
-                  setPassword("Inventory@2026");
-                }}
-                style={{ fontSize: 12, padding: "4px 8px", borderRadius: 6, border: "1px solid #cbd5e1", background: "#f8fafc", cursor: "pointer" }}
-              >
-                {u}
-              </button>
-            ))}
+        {demoAccounts.length > 0 && (
+          <div style={{ marginTop: 20, paddingTop: 16, borderTop: "1px solid #e2e8f0" }}>
+            <p style={{ fontSize: 12, color: "#64748b", margin: "0 0 8px" }}>
+              Demo accounts (click to fill, default password: <code>Inventory@2026</code>):
+            </p>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {demoAccounts.map((acc) => (
+                <button
+                  key={acc.username}
+                  type="button"
+                  title={`${acc.fullName} (${acc.role})`}
+                  onClick={() => {
+                    setUsername(acc.username);
+                    setPassword("Inventory@2026");
+                  }}
+                  style={{ fontSize: 12, padding: "4px 9px" }}
+                >
+                  <strong>{acc.username}</strong>{" "}
+                  <span style={{ color: "#64748b" }}>({acc.role})</span>
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

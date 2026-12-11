@@ -5,7 +5,8 @@ export type Role =
   | "DEPT_HEAD"
   | "COLLEGE_APPROVER"
   | "UNIVERSITY_APPROVER"
-  | "PROCUREMENT";
+  | "PROCUREMENT"
+  | "SUPPLIER";
 
 export interface CollegeSummary {
   id: string;
@@ -24,14 +25,23 @@ export interface CollegeWithDepts extends CollegeSummary {
   departments: DepartmentSummary[];
 }
 
+export interface SupplierSummary {
+  id: string;
+  name: string;
+}
+
 export interface UserProfile {
   id: string;
   username: string;
   fullName: string;
   email: string | null;
+  phone: string | null;
+  jobTitle: string | null;
+  avatarUrl: string | null;
   role: Role;
   college: CollegeSummary | null;
   department: { id: string; code: string; name: string } | null;
+  supplier: SupplierSummary | null;
 }
 
 export interface ManagedUser {
@@ -39,15 +49,21 @@ export interface ManagedUser {
   username: string;
   fullName: string;
   email: string | null;
+  avatarUrl?: string | null;
   role: Role;
   isActive: boolean;
+  isDemoAccount: boolean;
   lockedUntil: string | null;
   lastLoginAt: string | null;
   collegeId: string | null;
   departmentId: string | null;
+  supplierId: string | null;
   college: CollegeSummary | null;
   department: { id: string; code: string; name: string } | null;
-}export type ItemType = "CONSUMABLE" | "ASSET";
+  supplier: SupplierSummary | null;
+}
+
+export type ItemType = "CONSUMABLE" | "ASSET";
 export type AssetCondition = "NEW" | "GOOD" | "FAIR" | "POOR" | "DAMAGED" | "LOST";
 export type AssetStatus = "AVAILABLE" | "ISSUED" | "MAINTENANCE" | "RETIRED";
 
@@ -66,7 +82,8 @@ export interface AssetRecord {
   status: AssetStatus;
   notes: string | null;
   itemId: string;
-  currentHolder: { id: string; username: string; fullName: string } | null;
+  item: { id: string; sku: string; name: string };
+  currentHolder: { id: string; username: string; fullName: string; avatarUrl?: string | null } | null;
 }
 
 export interface ItemRecord {
@@ -74,6 +91,7 @@ export interface ItemRecord {
   sku: string;
   name: string;
   description: string | null;
+  imageUrl: string | null;
   type: ItemType;
   unit: string;
   storageLocation: string;

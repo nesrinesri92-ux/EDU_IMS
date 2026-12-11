@@ -15,7 +15,7 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
 
     const { sub } = verifyAuthToken(token);
 
-    const user = await prisma.user.findUnique({
+   const user = await prisma.user.findUnique({
       where: { id: sub },
       select: {
         id: true,
@@ -25,6 +25,8 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
         isActive: true,
         collegeId: true,
         departmentId: true,
+        supplierId: true,
+        
       },
     });
 
@@ -39,6 +41,8 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
       role: user.role,
       collegeId: user.collegeId,
       departmentId: user.departmentId,
+      supplierId: user.supplierId,
+      
     };
     next();
  } catch (err) {

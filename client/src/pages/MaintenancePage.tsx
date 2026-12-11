@@ -1,0 +1,241 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { Wrench } from "lucide-react";
+import { apiFetch } from "../lib/api";
+import { useAuth } from "../context/AuthContext";
+import { useToast } from "../context/ToastContext";
+import StatusBadge from "../components/StatusBadge";
+import type { AssetRecord, ItemRecord } from "../types";
+
+interface MaintenanceRow {
+  id: string;
+  recordNumber: string;
+  category: "SERVICE_CARE" | "GARAGE_MAINTENANCE" | "REPAIR" | "INSPECTION";
+  status: "OPEN" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED";
+  vehicleOrUnitLabel: string | null;
+  odometerOrHours: string | null;
+  issueDescription: string;
+  actionTaken: string | null;
+  cost: number;
+  performedByName: string | null;
+  serviceDate: string;
+  nextServiceDate: string | null;
+  item: { id: string; sku: string; name: string } | null;
+  asset: { id: string; assetTag: string; serialNumber: string; status: string } | null;
+  loggedBy: { fullName: string };
+}
+
+export default function MaintenancePage() {
+  const { user } = useAuth();
+  const toast = useToast();
+  const canEdit = ["ADMIN", "STORE_KEEPER", "PROCUREMENT"].includes(user?.role ?? "");
+
+  const [records, setRecords] = useState<MaintenanceRow[]>([]);
+  const [items, setItems] = useState<ItemRecord[]>([]);
+  const [assets, setAssets] = useState<AssetRecord[]>([]);
+  const [statusFilter, setStatusFilter] = useState("");
+
+  const [category, setCategory] = useState<MaintenanceRow["category"]>("SERVICE_CARE");
+  const [itemId, setItemId] = useState("");
+  const [assetId, setAssetId] = useState("");
+  const [vehicleOrUnitLabel, setVehicleOrUnitLabel] = useState("");
+  const [odometerOrHours, setOdometerOrHours] = useState("");
+  const [issueDescription, setIssueDescription] = useState("");
+  const [performedByName, setPerformedByName] = useState("");
+  const [cost, setCost] = useState("0");
+  const [nextServiceDate, setNextServiceDate] = useState("");
+  const [setAssetMaintenance, setSetAssetMaintenance] = useState(false);
+
+  const loadAll = async () => {
+    try {
+      const q = statusFilter ? `?status=${statusFilter}` : "";
+      const [mRes, iRes, aRes] = await Promise.all([
+        apiFetch<{ records: MaintenanceRow[] }>(`/api/maintenance${q}`),
+        apiFetch<{ items: ItemRecord[] }>("/api/items"),
+        apiFetch<{ assets: AssetRecord[] }>("/api/assets"),
+      ]);
+      setRecords(mRes.records);
+      setItems(iRes.items);
+      setAssets(aRes.assets);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to load maintenance logs");
+    }
+  };
+
+  useEffect(() => {
+    loadAll();
+  }, [statusFilter]);
+
+  const createEntry = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch("/api/maintenance", {
+        method: "POST",
+        body: JSON.stringify({
+          category,
+          itemId: itemId || null,
+          assetId: assetId || null,
+          vehicleOrUnitLabel: vehicleOrUnitLabel || undefined,
+          odometerOrHours: odometerOrHours || undefined,
+          issueDescription,
+          performedByName: performedByName || undefined,
+          cost: Number(cost),
+          nextServiceDate: nextServiceDate || undefined,
+          setAssetMaintenance,
+        }),
+      });
+      toast.success("Maintenance & service record logged.");
+      setIssueDescription("");
+      setActionDefaults();
+      await loadAll();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to save record");
+    }
+  };
+
+  const setActionDefaults = () => {
+    setVehicleOrUnitLabel("");
+    setOdometerOrHours("");
+    setPerformedByName("");
+    setCost("0");
+    setNextServiceDate("");
+  };
+
+  const updateStatus = async (row: MaintenanceRow, status: MaintenanceRow["status"]) => {
+    let actionTaken: string | undefined;
+    let restoreAssetAvailable = false;
+    if (status === "COMPLETED") {
+      actionTaken = window.prompt("Work / service completed summary:", row.actionTaken || "Serviced and tested") ?? undefined;
+      if (row.asset?.status === "MAINTENANCE") {
+        restoreAssetAvailable = window.confirm("Restore linked asset status back to AVAILABLE?");
+      }
+    }
+    try {
+      await apiFetch(`/api/maintenance/${row.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status, actionTaken, restoreAssetAvailable }),
+      });
+      toast.success(`Updated ${row.recordNumber} → ${status}`);
+      await loadAll();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Update failed");
+    }
+  };
+
+  const totalCost = records.reduce((s, r) => s + r.cost, 0);
+
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+        <h2 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
+          <Wrench size={20} color="#c2410c" /> Service Care & Garage Maintenance
+        </h2>
+        <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+          <span style={{ fontSize: 13, color: "#475569" }}>
+            Total Upkeep: <strong>{totalCost.toLocaleString()} ETB</strong>
+          </span>
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+            <option value="">All Statuses</option>
+            <option value="OPEN">OPEN</option>
+            <option value="IN_PROGRESS">IN_PROGRESS</option>
+            <option value="COMPLETED">COMPLETED</option>
+          </select>
+        </div>
+      </div>
+
+      {canEdit && (
+        <form onSubmit={createEntry} style={{ background: "#f8fafc", padding: 16, borderRadius: 10, border: "1px solid #e2e8f0", marginBottom: 22, display: "grid", gap: 10 }}>
+          <div style={{ fontWeight: 600 }}>Log Service Care / Garage Maintenance</div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
+            <select value={category} onChange={(e) => setCategory(e.target.value as MaintenanceRow["category"])}>
+              <option value="SERVICE_CARE">Service Care</option>
+              <option value="GARAGE_MAINTENANCE">Garage / Vehicle Maintenance</option>
+              <option value="REPAIR">Equipment Repair</option>
+              <option value="INSPECTION">Periodic Inspection</option>
+            </select>
+
+            <select value={itemId} onChange={(e) => setItemId(e.target.value)}>
+              <option value="">-- Optional Linked Item --</option>
+              {items.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+            </select>
+
+            <select value={assetId} onChange={(e) => setAssetId(e.target.value)}>
+              <option value="">-- Optional Asset Serial --</option>
+              {assets.map((a) => <option key={a.id} value={a.id}>{a.assetTag} ({a.item.name})</option>)}
+            </select>
+
+            <input placeholder="Garage Vehicle / Unit (if not serialized)" value={vehicleOrUnitLabel} onChange={(e) => setVehicleOrUnitLabel(e.target.value)} />
+            <input placeholder="Odometer / Runtime Hrs" value={odometerOrHours} onChange={(e) => setOdometerOrHours(e.target.value)} />
+            <input placeholder="Technician / Garage Name" value={performedByName} onChange={(e) => setPerformedByName(e.target.value)} />
+            <input type="number" min={0} step="0.01" placeholder="Cost (ETB)" value={cost} onChange={(e) => setCost(e.target.value)} />
+            <input type="date" value={nextServiceDate} onChange={(e) => setNextServiceDate(e.target.value)} title="Next Service Due Date" />
+          </div>
+
+          <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+            <input
+              placeholder="Issue / service work needed..."
+              value={issueDescription}
+              onChange={(e) => setIssueDescription(e.target.value)}
+              required
+              style={{ flex: 1, minWidth: 260 }}
+            />
+            {assetId && (
+              <label style={{ fontSize: 13, display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <input type="checkbox" checked={setAssetMaintenance} onChange={(e) => setSetAssetMaintenance(e.target.checked)} />
+                Mark Asset as MAINTENANCE
+              </label>
+            )}
+            <button type="submit" style={{ background: "#c2410c", color: "#fff", border: "none", padding: "9px 16px" }}>
+              + Log Service Entry
+            </button>
+          </div>
+        </form>
+      )}
+
+      <table>
+        <thead>
+          <tr>
+            <th>Record #</th>
+            <th>Type</th>
+            <th>Item / Garage Unit</th>
+            <th>Issue & Action</th>
+            <th>Cost</th>
+            <th>Next Service</th>
+            <th>Status</th>
+            {canEdit && <th>Actions</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {records.map((r) => (
+            <tr key={r.id}>
+              <td style={{ fontWeight: 700 }}>{r.recordNumber}</td>
+              <td><code>{r.category}</code></td>
+              <td>
+                {r.asset ? `${r.asset.assetTag} (${r.item?.name})` : r.item?.name || r.vehicleOrUnitLabel}
+                {r.odometerOrHours && <div style={{ fontSize: 12, color: "#64748b" }}>{r.odometerOrHours}</div>}
+              </td>
+              <td>
+                <div>{r.issueDescription}</div>
+                {r.actionTaken && <div style={{ fontSize: 12, color: "#15803d" }}>Done: {r.actionTaken}</div>}
+              </td>
+              <td>{r.cost.toLocaleString()} ETB</td>
+              <td>{r.nextServiceDate ? new Date(r.nextServiceDate).toLocaleDateString() : "-"}</td>
+              <td><StatusBadge status={r.status} /></td>
+              {canEdit && (
+                <td style={{ display: "flex", gap: 6 }}>
+                  {r.status === "OPEN" && (
+                    <button onClick={() => updateStatus(r, "IN_PROGRESS")}>Start</button>
+                  )}
+                  {["OPEN", "IN_PROGRESS"].includes(r.status) && (
+                    <button onClick={() => updateStatus(r, "COMPLETED")} style={{ background: "#15803d", color: "#fff", border: "none" }}>
+                      Complete
+                    </button>
+                  )}
+                </td>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

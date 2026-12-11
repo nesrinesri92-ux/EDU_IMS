@@ -7,8 +7,8 @@ export interface AuthUser {
   role: Role;
   collegeId: string | null;
   departmentId: string | null;
+  supplierId: string | null;
 }
-
 declare global {
   namespace Express {
     interface Request {

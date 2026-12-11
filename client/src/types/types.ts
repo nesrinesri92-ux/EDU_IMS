@@ -21,6 +21,7 @@ export interface AssetRecord {
 }
 
 export interface ItemRecord {
+  imageUrl: string | null;
   id: string;
   sku: string;
   name: string;
@@ -37,4 +38,18 @@ export interface ItemRecord {
   category: { id: string; name: string };
   _count?: { assets: number };
   assets?: AssetRecord[];
+}
+export type Role =
+  | "ADMIN"
+  | "STORE_KEEPER"
+  | "STAFF"
+  | "DEPT_HEAD"
+  | "COLLEGE_APPROVER"
+  | "UNIVERSITY_APPROVER"
+  | "PROCUREMENT"
+  | "SUPPLIER";
+
+export interface SupplierSummary {
+  id: string;
+  name: string;
 }

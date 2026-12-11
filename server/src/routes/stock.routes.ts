@@ -12,6 +12,17 @@ import {
 
 const router = Router();
 router.use(requireAuth);
+router.use(
+  requireRoles(
+    Role.ADMIN,
+    Role.STORE_KEEPER,
+    Role.STAFF,
+    Role.DEPT_HEAD,
+    Role.COLLEGE_APPROVER,
+    Role.UNIVERSITY_APPROVER,
+    Role.PROCUREMENT
+  )
+);
 
 router.get("/movements", async (req, res, next) => {
   try {

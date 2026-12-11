@@ -2,11 +2,58 @@ import { Router } from "express";
 import { z } from "zod";
 import { Role } from "../generated/prisma/client.js";
 import { prisma } from "../lib/prisma.js";
+import { AppError } from "../lib/errors.js";
 import { recordAudit } from "../lib/audit.js";
 import { requireAuth, requireRoles } from "../middleware/auth.middleware.js";
-
+import { removeStoredImageIfLocal } from "../services/upload.service.js";
 const router = Router();
 router.use(requireAuth);
+router.patch("/branding", requireRoles(Role.ADMIN), async (req, res, next) => {
+  try {
+    const { universityName, logoUrl } = z
+      .object({
+        universityName: z.string().trim().min(2).max(120),
+        logoUrl: z.string().nullable().optional(),
+      })
+      .parse(req.body);
+
+    const prevLogo = await prisma.systemSetting.findUnique({ where: { key: "UNIVERSITY_LOGO_URL" } });
+    const nextLogo = logoUrl || "";
+    if (prevLogo?.value && prevLogo.value !== nextLogo) {
+      removeStoredImageIfLocal(prevLogo.value);
+    }
+
+    await prisma.$transaction([
+      prisma.systemSetting.upsert({
+        where: { key: "UNIVERSITY_NAME" },
+        update: { value: universityName },
+        create: { key: "UNIVERSITY_NAME", value: universityName },
+      }),
+      prisma.systemSetting.upsert({
+        where: { key: "UNIVERSITY_LOGO_URL" },
+        update: { value: nextLogo },
+        create: { key: "UNIVERSITY_LOGO_URL", value: nextLogo },
+      }),
+    ]);
+
+    await recordAudit({
+      actorId: req.user!.id,
+      action: "BRANDING_UPDATED",
+      entityType: "SystemSetting",
+      details: { universityName, hasLogo: Boolean(nextLogo) },
+    });
+
+    res.json({ universityName, logoUrl: nextLogo || null });
+  } catch (err) {
+    next(err);
+  }
+});
+router.use((req, _res, next) => {
+  if (req.user!.role === Role.SUPPLIER) {
+    return next(new AppError(403, "Suppliers cannot access university organization directories."));
+  }
+  next();
+});
 
 router.get("/colleges", async (_req, res, next) => {
   try {
@@ -76,10 +123,12 @@ router.post("/departments", requireRoles(Role.ADMIN), async (req, res, next) => 
 
 router.patch("/departments/:id", requireRoles(Role.ADMIN), async (req, res, next) => {
   try {
-    const data = z.object({
-      code: z.string().trim().min(2).max(12).transform((v) => v.toUpperCase()).optional(),
-      name: z.string().trim().min(2).max(120).optional(),
-    }).parse(req.body);
+    const data = z
+      .object({
+        code: z.string().trim().min(2).max(12).transform((v) => v.toUpperCase()).optional(),
+        name: z.string().trim().min(2).max(120).optional(),
+      })
+      .parse(req.body);
 
     const updated = await prisma.department.update({
       where: { id: String(req.params.id) },
@@ -99,23 +148,29 @@ router.patch("/departments/:id", requireRoles(Role.ADMIN), async (req, res, next
     next(err);
   }
 });
-router.get("/directory", async (_req, res, next) => {
-  try {
-    const users = await prisma.user.findMany({
-      where: { isActive: true },
-      orderBy: { fullName: "asc" },
-      select: {
-        id: true,
-        username: true,
-        fullName: true,
-        role: true,
-        college: { select: { code: true } },
-        department: { select: { name: true } },
-      },
-    });
-    res.json({ users });
-  } catch (err) {
-    next(err);
+
+router.get(
+  "/directory",
+  requireRoles(Role.ADMIN, Role.STORE_KEEPER, Role.PROCUREMENT, Role.UNIVERSITY_APPROVER),
+  async (_req, res, next) => {
+    try {
+      const users = await prisma.user.findMany({
+        where: { isActive: true, role: { not: Role.SUPPLIER } },
+        orderBy: { fullName: "asc" },
+        select: {
+          id: true,
+          username: true,
+          fullName: true,
+          role: true,
+          college: { select: { code: true } },
+          department: { select: { name: true } },
+        },
+      });
+      res.json({ users });
+    } catch (err) {
+      next(err);
+    }
   }
-});
+);
+
 export default router;
