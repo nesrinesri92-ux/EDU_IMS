@@ -9,6 +9,16 @@ import { requireAuth, requireRoles } from "../middleware/auth.middleware.js";
 const router = Router();
 router.use(requireAuth);
 
+// Roles allowed to read/post order messages (SUPPLIER is also checked per-PO below)
+const orderMessageRoles = [
+  Role.SUPPLIER,
+  Role.ADMIN,
+  Role.PROCUREMENT,
+  Role.COLLEGE_APPROVER,
+  Role.UNIVERSITY_APPROVER,
+  Role.STORE_KEEPER,
+];
+
 router.get(
   "/",
   requireRoles(Role.ADMIN, Role.PROCUREMENT, Role.STORE_KEEPER, Role.UNIVERSITY_APPROVER),
@@ -25,12 +35,15 @@ router.get(
   }
 );
 
+// Supplier validation schema including location and external supplier flag
 const supplierSchema = z.object({
   name: z.string().trim().min(2).max(120),
   contactPerson: z.string().trim().max(100).optional(),
   phone: z.string().trim().max(40).optional(),
   email: z.string().trim().email().optional().or(z.literal("")),
   address: z.string().trim().max(200).optional(),
+  cityRegion: z.string().trim().max(100).optional(),
+  isExternal: z.boolean().default(true),
   tinNumber: z.string().trim().max(40).optional(),
 });
 
@@ -44,6 +57,8 @@ router.post("/", requireRoles(Role.ADMIN, Role.PROCUREMENT), async (req, res, ne
         phone: input.phone || null,
         email: input.email || null,
         address: input.address || null,
+        cityRegion: input.cityRegion || null,
+        isExternal: input.isExternal,
         tinNumber: input.tinNumber || null,
       },
     });
@@ -77,6 +92,8 @@ router.patch("/:id", requireRoles(Role.ADMIN, Role.PROCUREMENT), async (req, res
         ...(input.phone !== undefined ? { phone: input.phone } : {}),
         ...(input.email !== undefined ? { email: input.email || null } : {}),
         ...(input.address !== undefined ? { address: input.address } : {}),
+        ...(input.cityRegion !== undefined ? { cityRegion: input.cityRegion } : {}),
+        ...(input.isExternal !== undefined ? { isExternal: input.isExternal } : {}),
         ...(input.tinNumber !== undefined ? { tinNumber: input.tinNumber } : {}),
         ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
       },
@@ -171,6 +188,58 @@ router.post(
       });
 
       res.json({ order: updated });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// Order communication: list messages for a PO across authorized internal/supplier roles
+router.get(
+  "/orders/:id/messages",
+  requireRoles(...orderMessageRoles),
+  async (req, res, next) => {
+    try {
+      const poId = String(req.params.id);
+      const po = await prisma.purchaseOrder.findUnique({ where: { id: poId } });
+      if (!po) throw new AppError(404, "Purchase order not found.");
+      if (req.user!.role === Role.SUPPLIER && po.supplierId !== req.user!.supplierId) {
+        throw new AppError(403, "Forbidden");
+      }
+      const messages = await prisma.orderMessage.findMany({
+        where: { purchaseOrderId: poId },
+        orderBy: { createdAt: "asc" },
+        include: {
+          sender: { select: { id: true, fullName: true, role: true, avatarUrl: true } },
+        },
+      });
+      res.json({ messages });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// Order communication: post a new message on a PO across authorized internal/supplier roles
+router.post(
+  "/orders/:id/messages",
+  requireRoles(...orderMessageRoles),
+  async (req, res, next) => {
+    try {
+      const poId = String(req.params.id);
+      const { message } = z.object({ message: z.string().trim().min(1).max(500) }).parse(req.body);
+      const po = await prisma.purchaseOrder.findUnique({ where: { id: poId } });
+      if (!po) throw new AppError(404, "Purchase order not found.");
+      if (req.user!.role === Role.SUPPLIER && po.supplierId !== req.user!.supplierId) {
+        throw new AppError(403, "Forbidden");
+      }
+      const created = await prisma.orderMessage.create({
+        data: { purchaseOrderId: poId, senderId: req.user!.id, message },
+        include: {
+          sender: { select: { id: true, fullName: true, role: true, avatarUrl: true } },
+        },
+      });
+      res.status(201).json({ message: created });
     } catch (err) {
       next(err);
     }

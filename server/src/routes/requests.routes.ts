@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { RequestPriority, Role } from "../generated/prisma/client.js";
+import { RequestPriority, RequestStatus, Role } from "../generated/prisma/client.js";
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../lib/errors.js";
 import { recordAudit } from "../lib/audit.js";
@@ -10,6 +10,7 @@ import {
   cancelRequest,
   confirmRequestReceipt,
   createRequest,
+  dispatchPaymentAndDriver,
   getSmallRequestMaxCost,
   processStoreFulfillment,
   resubmitRequest,
@@ -68,14 +69,25 @@ router.get("/", async (req, res, next) => {
   try {
     const user = req.user!;
 
-    // Strict scoping: DEPT_HEAD only sees their own department (never other depts or above)
+    // Strict scoping: unapproved department requests are never broadcast outside the department
     let whereClause: Record<string, unknown> = {};
     if (user.role === Role.STAFF) {
       whereClause = { requesterId: user.id };
     } else if (user.role === Role.DEPT_HEAD) {
       whereClause = { departmentId: user.departmentId ?? "__none__" };
     } else if (user.role === Role.COLLEGE_APPROVER) {
-      whereClause = { collegeId: user.collegeId ?? "__none__" };
+      whereClause = {
+        collegeId: user.collegeId ?? "__none__",
+        status: { notIn: [RequestStatus.PENDING_DEPT_HEAD, RequestStatus.CHANGES_REQUESTED] },
+      };
+    } else if (
+      user.role === Role.UNIVERSITY_APPROVER ||
+      user.role === Role.STORE_KEEPER ||
+      user.role === Role.PROCUREMENT
+    ) {
+      whereClause = {
+        status: { notIn: [RequestStatus.PENDING_DEPT_HEAD, RequestStatus.CHANGES_REQUESTED] },
+      };
     }
 
     const requests = await prisma.request.findMany({
@@ -115,8 +127,12 @@ router.get("/", async (req, res, next) => {
   }
 });
 
+// Enforce request form path only and validate necessity justification & reminder flag
 const requestBodySchema = z.object({
+  source: z.literal("REQUEST_FORM"),
   purpose: z.string().trim().min(5, "Please describe the purpose (min 5 chars)").max(400),
+  necessityJustification: z.string().trim().min(5, "Please justify the necessity (min 5 chars)"),
+  remindWhenAvailable: z.boolean().default(false),
   priority: z.enum(["LOW", "NORMAL", "URGENT"]).default("NORMAL"),
   neededByDate: z.string().optional(),
   lines: z
@@ -136,6 +152,8 @@ router.post("/", async (req, res, next) => {
     const created = await createRequest({
       requesterId: req.user!.id,
       purpose: input.purpose,
+      necessityJustification: input.necessityJustification,
+      remindWhenAvailable: input.remindWhenAvailable,
       priority: input.priority as RequestPriority,
       neededByDate: input.neededByDate,
       lines: input.lines,
@@ -253,5 +271,30 @@ router.post("/:id/confirm-receipt", async (req, res, next) => {
     next(err);
   }
 });
+
+// Payment & driver dispatch handling for stocked requests
+router.post(
+  "/:id/payment-driver",
+  requireRoles(Role.ADMIN, Role.STORE_KEEPER, Role.PROCUREMENT),
+  async (req, res, next) => {
+    try {
+      const input = z
+        .object({
+          paymentReference: z.string().trim().min(2),
+          driverName: z.string().trim().min(2),
+          driverPlate: z.string().trim().min(2),
+        })
+        .parse(req.body);
+      const updated = await dispatchPaymentAndDriver({
+        requestId: String(req.params.id),
+        actorId: req.user!.id,
+        ...input,
+      });
+      res.json({ request: updated });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 export default router;

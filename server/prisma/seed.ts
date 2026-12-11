@@ -2,11 +2,18 @@ import "dotenv/config";
 import { prisma } from "../src/lib/prisma.js";
 import { hashPassword } from "../src/lib/password.js";
 import {
+  ApprovalDecision,
   AssetCondition,
   AssetStatus,
   ItemType,
+  MaintenanceCategory,
+  MaintenanceStatus,
   MovementType,
+  PurchaseOrderStatus,
+  RequestPriority,
+  RequestStatus,
   Role,
+  TransactionType,
 } from "../src/generated/prisma/client.js";
 
 async function main() {
@@ -25,16 +32,6 @@ async function main() {
       description: "Inactivity auto-logout duration on shared PC.",
     },
     {
-      key: "UNIVERSITY_NAME",
-      value: "University Inventory System",
-      description: "Name of the university using the inventory system.",
-    },
-    {
-      key: "UNIVERSITY_LOGO_URL",
-      value: "https://d7umqicpi7263.cloudfront.net/img/product/f0500b82-2551-4584-9f55-ec8b9348084d.png",
-      description: "URL of the university logo for display in the inventory system.",
-    },
-    {
       key: "CURRENCY_CODE",
       value: "ETB",
       description: "Display currency for cost estimates and purchase orders.",
@@ -43,6 +40,16 @@ async function main() {
       key: "SHOW_DEMO_ACCOUNTS",
       value: "true",
       description: "Show demo account quick-fill buttons on Login screen.",
+    },
+    {
+      key: "UNIVERSITY_NAME",
+      value: "University Inventory System",
+      description: "Display name for university branding.",
+    },
+    {
+      key: "UNIVERSITY_LOGO_URL",
+      value: "",
+      description: "Optional uploaded university logo URL.",
     },
   ];
 
@@ -54,11 +61,12 @@ async function main() {
     });
   }
 
-  // 2. 3 Colleges & 2 Departments each
+  // 2. 3 Colleges (with realistic budgets) & 2 Departments each
   const collegeDefs = [
     {
       code: "CCI",
       name: "College of Computing & Informatics",
+      allocatedBudget: "500000.00",
       depts: [
         { code: "CS", name: "Computer Science" },
         { code: "IS", name: "Information Systems" },
@@ -67,6 +75,7 @@ async function main() {
     {
       code: "CNCS",
       name: "College of Natural & Computational Sciences",
+      allocatedBudget: "450000.00",
       depts: [
         { code: "CHEM", name: "Chemistry" },
         { code: "PHYS", name: "Physics" },
@@ -75,6 +84,7 @@ async function main() {
     {
       code: "CET",
       name: "College of Engineering & Technology",
+      allocatedBudget: "600000.00",
       depts: [
         { code: "ECE", name: "Electrical & Computer Engineering" },
         { code: "ME", name: "Mechanical Engineering" },
@@ -89,7 +99,11 @@ async function main() {
     const savedCol = await prisma.college.upsert({
       where: { code: col.code },
       update: {},
-      create: { code: col.code, name: col.name },
+      create: {
+        code: col.code,
+        name: col.name,
+        allocatedBudget: col.allocatedBudget,
+      },
     });
     collegesByCode[col.code] = savedCol.id;
 
@@ -107,28 +121,32 @@ async function main() {
     }
   }
 
-  // 3. Suppliers (created before users so SUPPLIER user can link to one)
+  // 3. External Suppliers
   const suppliers = [
     {
       name: "Addis Scientific & Lab Supplies PLC",
       contactPerson: "Dawit Tesfaye",
       phone: "+251-11-555-0101",
       email: "sales@addisscientific.example",
-      address: "Bole Sub-City, Addis Ababa",
+      address: "Bole Sub-City, Woreda 03",
+      cityRegion: "Addis Ababa (External)",
+      isExternal: true,
     },
     {
       name: "Ethio Office & Tech Solutions",
       contactPerson: "Sara Mekonnen",
       phone: "+251-11-555-0202",
       email: "orders@ethioofficetech.example",
-      address: "Kirkos Sub-City, Addis Ababa",
+      address: "Kirkos Sub-City, Kazanchis",
+      cityRegion: "Addis Ababa (External)",
+      isExternal: true,
     },
   ];
 
   for (const sup of suppliers) {
     await prisma.supplier.upsert({
       where: { name: sup.name },
-      update: {},
+      update: { cityRegion: sup.cityRegion, isExternal: true },
       create: sup,
     });
   }
@@ -137,77 +155,21 @@ async function main() {
     where: { name: "Addis Scientific & Lab Supplies PLC" },
   });
 
-  // 4. Demo Users for ALL 8 Roles (including SUPPLIER)
+  // 4. Demo Users for ALL 8 Roles
   const defaultPasswordHash = hashPassword("Inventory@2026");
 
   const userDefs = [
-    {
-      username: "admin",
-      fullName: "System Administrator",
-      role: Role.ADMIN,
-      collegeId: null,
-      departmentId: null,
-      supplierId: null,
-    },
-    {
-      username: "storekeeper",
-      fullName: "Central Store Keeper",
-      role: Role.STORE_KEEPER,
-      collegeId: null,
-      departmentId: null,
-      supplierId: null,
-    },
-    {
-      username: "procurement",
-      fullName: "University Procurement Officer",
-      role: Role.PROCUREMENT,
-      collegeId: null,
-      departmentId: null,
-      supplierId: null,
-    },
-    {
-      username: "univ_approver",
-      fullName: "University Vice President Approver",
-      role: Role.UNIVERSITY_APPROVER,
-      collegeId: null,
-      departmentId: null,
-      supplierId: null,
-    },
-    {
-      username: "cci_approver",
-      fullName: "Dean of Computing College",
-      role: Role.COLLEGE_APPROVER,
-      collegeId: collegesByCode["CCI"],
-      departmentId: null,
-      supplierId: null,
-    },
-    {
-      username: "cs_head",
-      fullName: "Head of Computer Science",
-      role: Role.DEPT_HEAD,
-      collegeId: collegesByCode["CCI"],
-      departmentId: deptsByCode["CS"],
-      supplierId: null,
-    },
-    {
-      username: "staff_cs",
-      fullName: "Abebe Bikila (CS Lecturer)",
-      role: Role.STAFF,
-      collegeId: collegesByCode["CCI"],
-      departmentId: deptsByCode["CS"],
-      supplierId: null,
-    },
-    {
-      username: "supplier_lab",
-      fullName: "Dawit Tesfaye (Addis Scientific)",
-      role: Role.SUPPLIER,
-      collegeId: null,
-      departmentId: null,
-      supplierId: primarySupplier.id,
-    },
+    { username: "admin", fullName: "System Administrator", jobTitle: "Inventory System Admin", role: Role.ADMIN, collegeId: null, departmentId: null, supplierId: null },
+    { username: "storekeeper", fullName: "Central Store Keeper", jobTitle: "Chief Store Officer", role: Role.STORE_KEEPER, collegeId: null, departmentId: null, supplierId: null },
+    { username: "procurement", fullName: "University Procurement Officer", jobTitle: "Senior Procurement Specialist", role: Role.PROCUREMENT, collegeId: null, departmentId: null, supplierId: null },
+    { username: "univ_approver", fullName: "University Vice President Approver", jobTitle: "VP for Administration", role: Role.UNIVERSITY_APPROVER, collegeId: null, departmentId: null, supplierId: null },
+    { username: "cci_approver", fullName: "Dean of Computing College", jobTitle: "College Dean", role: Role.COLLEGE_APPROVER, collegeId: collegesByCode["CCI"], departmentId: null, supplierId: null },
+    { username: "cs_head", fullName: "Head of Computer Science", jobTitle: "Department Head", role: Role.DEPT_HEAD, collegeId: collegesByCode["CCI"], departmentId: deptsByCode["CS"], supplierId: null },
+    { username: "staff_cs", fullName: "Abebe Bikila (CS Lecturer)", jobTitle: "Lecturer", role: Role.STAFF, collegeId: collegesByCode["CCI"], departmentId: deptsByCode["CS"], supplierId: null },
+    { username: "supplier_lab", fullName: "Dawit Tesfaye (Addis Scientific)", jobTitle: "Vendor Account Manager", role: Role.SUPPLIER, collegeId: null, departmentId: null, supplierId: primarySupplier.id },
   ];
 
-  let adminUserId = "";
+  const usersByUsername: Record<string, string> = {};
   for (const u of userDefs) {
     const saved = await prisma.user.upsert({
       where: { username: u.username },
@@ -218,8 +180,10 @@ async function main() {
         passwordHash: defaultPasswordHash,
       },
     });
-    if (u.username === "admin") adminUserId = saved.id;
+    usersByUsername[u.username] = saved.id;
   }
+
+  const adminUserId = usersByUsername["admin"];
 
   // 5. Categories
   const categoryNames = [
@@ -238,9 +202,8 @@ async function main() {
     categoriesByName[name] = cat.id;
   }
 
-  // 6. Sample Items + Initial Double-Entry Ledger Stock
-  const existingItems = await prisma.item.count();
-  if (existingItems === 0) {
+  // 6. Sample Items + Opening Ledger
+  if ((await prisma.item.count()) === 0) {
     const consumables = [
       {
         sku: "CON-PAP-001",
@@ -271,7 +234,7 @@ async function main() {
         unit: "bottle",
         storageLocation: "Central Store - Chemical Cabinet B1",
         reorderLevel: 5,
-        initialStock: 12,
+        initialStock: 0, // Out of stock for realistic procurement demo
         estimatedUnitCost: "1200.00",
         categoryId: categoriesByName["Laboratory Consumables"],
       },
@@ -282,16 +245,18 @@ async function main() {
       const item = await prisma.item.create({
         data: { ...itemData, currentStock: initialStock },
       });
-      await prisma.stockMovement.create({
-        data: {
-          itemId: item.id,
-          type: MovementType.IN,
-          quantityDelta: initialStock,
-          balanceAfter: initialStock,
-          reason: "Initial opening inventory balance",
-          performedById: adminUserId,
-        },
-      });
+      if (initialStock > 0) {
+        await prisma.stockMovement.create({
+          data: {
+            itemId: item.id,
+            type: MovementType.IN,
+            quantityDelta: initialStock,
+            balanceAfter: initialStock,
+            reason: "Initial opening inventory balance",
+            performedById: adminUserId,
+          },
+        });
+      }
     }
 
     const laptopItem = await prisma.item.create({
@@ -308,12 +273,10 @@ async function main() {
       },
     });
 
-    const laptopAssets = [
+    for (const a of [
       { assetTag: "UNI-LAP-0001", serialNumber: "DL5540-ET-9001" },
       { assetTag: "UNI-LAP-0002", serialNumber: "DL5540-ET-9002" },
-    ];
-
-    for (const a of laptopAssets) {
+    ]) {
       const asset = await prisma.asset.create({
         data: {
           ...a,
@@ -331,6 +294,180 @@ async function main() {
           balanceAfter: 2,
           reason: `Initial asset registration (${a.assetTag})`,
           performedById: adminUserId,
+        },
+      });
+    }
+  }
+
+  // 7. Realistic v3.0 Demo Data (Budgets, Requests, PO + Chat, Maintenance)
+  if ((await prisma.budgetTransaction.count()) === 0) {
+    let txnIdx = 1;
+    for (const col of collegeDefs) {
+      await prisma.budgetTransaction.create({
+        data: {
+          transactionNumber: `TXN-2026-${String(txnIdx++).padStart(4, "0")}`,
+          type: TransactionType.ALLOCATION,
+          amount: col.allocatedBudget,
+          description: `Annual university budget allocation for ${col.code}`,
+          collegeId: collegesByCode[col.code],
+          createdById: adminUserId,
+        },
+      });
+    }
+  }
+
+  if ((await prisma.request.count()) === 0) {
+    const paper = await prisma.item.findUnique({ where: { sku: "CON-PAP-001" } });
+    const ethanol = await prisma.item.findUnique({ where: { sku: "CON-CHM-003" } });
+
+    if (paper && ethanol) {
+      // Demo Request 1: Pending Dept Head approval (not broadcast outside CS dept)
+      await prisma.request.create({
+        data: {
+          requestNumber: "REQ-2026-0001",
+          purpose: "Final exam printing paper for CS courses",
+          necessityJustification: "Required for upcoming semester final exams (450 students).",
+          priority: RequestPriority.URGENT,
+          status: RequestStatus.PENDING_DEPT_HEAD,
+          fulfillmentRoute: "STORE_PAYMENT_DRIVER",
+          totalEstimatedCost: "2250.00",
+          requesterId: usersByUsername["staff_cs"],
+          collegeId: collegesByCode["CCI"],
+          departmentId: deptsByCode["CS"],
+          lines: {
+            create: {
+              itemId: paper.id,
+              quantityRequested: 5,
+              estimatedUnitCost: paper.estimatedUnitCost,
+            },
+          },
+          approvalSteps: {
+            create: {
+              level: "STAFF",
+              decision: ApprovalDecision.SUBMITTED,
+              actorId: usersByUsername["staff_cs"],
+              comment: "Submitted for exam printing.",
+            },
+          },
+        },
+      });
+
+      // Demo Request 2: Out-of-stock item routed to Procurement with reminder agreement
+      const procReq = await prisma.request.create({
+        data: {
+          requestNumber: "REQ-2026-0002",
+          purpose: "Chemistry lab ethanol replenishment",
+          necessityJustification: "Essential solvent for undergraduate organic lab.",
+          priority: RequestPriority.NORMAL,
+          status: RequestStatus.AWAITING_PROCUREMENT,
+          fulfillmentRoute: "UNIVERSITY_PROCUREMENT",
+          remindWhenAvailable: true,
+          totalEstimatedCost: "12000.00",
+          requesterId: usersByUsername["staff_cs"],
+          collegeId: collegesByCode["CCI"],
+          departmentId: deptsByCode["CS"],
+          lines: {
+            create: {
+              itemId: ethanol.id,
+              quantityRequested: 10,
+              quantityProcured: 10,
+              estimatedUnitCost: ethanol.estimatedUnitCost,
+            },
+          },
+          approvalSteps: {
+            create: [
+              { level: "STAFF", decision: ApprovalDecision.SUBMITTED, actorId: usersByUsername["staff_cs"] },
+              { level: "DEPT_HEAD", decision: ApprovalDecision.APPROVED, actorId: usersByUsername["cs_head"] },
+              { level: "COLLEGE_APPROVER", decision: ApprovalDecision.APPROVED, actorId: usersByUsername["cci_approver"] },
+              { level: "UNIVERSITY_APPROVER", decision: ApprovalDecision.APPROVED, actorId: usersByUsername["univ_approver"] },
+            ],
+          },
+        },
+        include: { lines: true },
+      });
+
+      // Demo PO + Supplier Chat + Supplier Budget Transaction
+      if ((await prisma.purchaseOrder.count()) === 0) {
+        const po = await prisma.purchaseOrder.create({
+          data: {
+            poNumber: "PO-2026-0001",
+            status: PurchaseOrderStatus.ORDERED,
+            totalCost: "12000.00",
+            notes: "Deliver to Central Store Gate B",
+            supplierId: primarySupplier.id,
+            createdById: usersByUsername["procurement"],
+            lines: {
+              create: {
+                itemId: ethanol.id,
+                requestLineId: procReq.lines[0]?.id,
+                quantityOrdered: 10,
+                unitCost: "1200.00",
+              },
+            },
+            messages: {
+              create: [
+                {
+                  senderId: usersByUsername["procurement"],
+                  message: "Please confirm availability and delivery date for 10x 1L Lab Ethanol.",
+                },
+                {
+                  senderId: usersByUsername["supplier_lab"],
+                  message: "Stock is packed in our Bole warehouse. Ready for delivery this Thursday.",
+                },
+              ],
+            },
+          },
+        });
+
+        await prisma.budgetTransaction.create({
+          data: {
+            transactionNumber: "TXN-2026-0004",
+            type: TransactionType.PO_PAYMENT,
+            amount: "12000.00",
+            description: `Purchase Order ${po.poNumber} to ${primarySupplier.name}`,
+            collegeId: collegesByCode["CCI"],
+            supplierId: primarySupplier.id,
+            purchaseOrderId: po.id,
+            createdById: usersByUsername["procurement"],
+          },
+        });
+      }
+    }
+  }
+
+  // 8. Sample Maintenance Reception & Garage Records
+  if ((await prisma.maintenanceRecord.count()) === 0) {
+    const firstAsset = await prisma.asset.findFirst();
+    await prisma.maintenanceRecord.create({
+      data: {
+        recordNumber: "MNT-2026-0001",
+        category: MaintenanceCategory.GARAGE_MAINTENANCE,
+        status: MaintenanceStatus.RECEIVED,
+        vehicleOrUnitLabel: "University Bus #02 (Plate ET-3412)",
+        odometerOrHours: "84,210 km",
+        issueDescription: "Brake pad inspection and 85,000 km oil service",
+        cost: "4500.00",
+        performedByName: "University Central Garage",
+        responsiblePersonId: usersByUsername["storekeeper"],
+        responsiblePersonName: "Transport Coordinator",
+        loggedById: usersByUsername["storekeeper"],
+      },
+    });
+
+    if (firstAsset) {
+      await prisma.maintenanceRecord.create({
+        data: {
+          recordNumber: "MNT-2026-0002",
+          category: MaintenanceCategory.SERVICE_CARE,
+          status: MaintenanceStatus.IN_REPAIR,
+          itemId: firstAsset.itemId,
+          assetId: firstAsset.id,
+          issueDescription: "Keyboard backlight flicker & BIOS firmware update",
+          cost: "850.00",
+          performedByName: "ICT Hardware Workshop",
+          responsiblePersonId: usersByUsername["staff_cs"],
+          responsiblePersonName: "Abebe Bikila",
+          loggedById: usersByUsername["storekeeper"],
         },
       });
     }

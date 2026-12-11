@@ -1,19 +1,23 @@
+ 
 import {
   ApprovalDecision,
   AssetCondition,
   AssetStatus,
+  BudgetTransaction,
+ TransactionType,
   ItemType,
   MovementType,
   PurchaseOrderStatus,
   RequestStatus,
 } from "../generated/prisma/client.js";
+// ...existing code...
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../lib/errors.js";
 import { applyConsumableMovement } from "./stock.service.js";
 
 /**
- * Pure helper to validate goods receipt quantities & compute PO totals.
- * Tested directly by Vitest.
+- Pure helper to validate goods receipt quantities & compute PO totals.
+- Tested directly by Vitest.
  */
 export function validateReceiveLineQuantity(params: {
   quantityOrdered: number;
@@ -152,6 +156,24 @@ export async function createPurchaseOrder(params: {
       include: { lines: true, supplier: true },
     });
 
+    // Record supplier PO_PAYMENT budget transaction when submitted immediately as ORDERED
+    if (params.submitImmediately) {
+      const transactionCount = await tx.budgetTransaction.count();
+      const transactionNumber = `BT-${new Date().getFullYear()}-${String(transactionCount + 1).padStart(4, "0")}`;
+
+      await tx.budgetTransaction.create({
+        data: {
+          transactionNumber,
+          type: TransactionType.PO_PAYMENT,
+          amount: totalCost.toFixed(2),
+          description: `Payment for purchase order ${po.poNumber}`,
+          supplierId: supplier.id,
+          purchaseOrderId: po.id,
+          createdById: params.createdById,
+        },
+      });
+    }
+
     return po;
   });
 }
@@ -252,7 +274,7 @@ export async function receivePurchaseOrderGoods(params: {
     });
 
     const poLineMap = new Map(po.lines.map((l) => [l.id, l]));
-    const requestsToWakeUp = new Set<string>();
+    const requestsToWakeUp = new Map<string, boolean>();
 
     for (const inputLine of params.lines) {
       if (inputLine.quantityGood === 0 && inputLine.quantityDamaged === 0) continue;
@@ -329,17 +351,22 @@ export async function receivePurchaseOrderGoods(params: {
           (poLine.requestLine.request.status === RequestStatus.AWAITING_PROCUREMENT ||
             poLine.requestLine.request.status === RequestStatus.PARTIALLY_ISSUED)
         ) {
-          requestsToWakeUp.add(poLine.requestLine.request.id);
+          // Track whether the requester opted into availability reminders
+          requestsToWakeUp.set(
+            poLine.requestLine.request.id,
+            Boolean(poLine.requestLine.request.remindWhenAvailable)
+          );
         }
       }
     }
 
-    // Wake up linked staff requests so Store Keeper can issue newly arrived items
-    for (const reqId of requestsToWakeUp) {
+    // Wake up linked staff requests and trigger availability reminder when requested
+    for (const [reqId, shouldRemind] of requestsToWakeUp) {
       await tx.request.update({
         where: { id: reqId },
         data: {
           status: RequestStatus.READY_FOR_ISSUE,
+          ...(shouldRemind ? { reminderNotifiedAt: new Date() } : {}),
           approvalSteps: {
             create: {
               level: "STORE_KEEPER",

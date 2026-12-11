@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Truck, Plus, CheckCircle2 } from "lucide-react";
+import { Truck, Plus, CheckCircle2, MessageSquare, Send } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 import type { ItemRecord } from "../types";
@@ -10,6 +10,9 @@ interface Supplier {
   contactPerson: string | null;
   phone: string | null;
   email: string | null;
+  address: string | null;
+  cityRegion: string | null;
+  isExternal?: boolean;
   isActive: boolean;
   _count?: { purchaseOrders: number };
 }
@@ -45,10 +48,29 @@ interface PurchaseOrder {
   totalCost: number;
   notes: string | null;
   createdAt: string;
-  supplier: { id: string; name: string; phone: string | null };
+  supplier: {
+    id: string;
+    name: string;
+    phone: string | null;
+    address?: string | null;
+    cityRegion?: string | null;
+    isExternal?: boolean;
+  };
   createdBy: { fullName: string };
   lines: PoLine[];
   receipts: Array<{ id: string; receiptNumber: string; receivedAt: string; receivedBy: { fullName: string } }>;
+}
+
+interface OrderMessageEntry {
+  id: string;
+  message: string;
+  createdAt: string;
+  sender: {
+    id: string;
+    fullName: string;
+    role: string;
+    avatarUrl?: string | null;
+  };
 }
 
 interface DraftPoLine {
@@ -73,6 +95,9 @@ export default function ProcurementPage() {
   const [supName, setSupName] = useState("");
   const [supContact, setSupContact] = useState("");
   const [supPhone, setSupPhone] = useState("");
+  const [supCityRegion, setSupCityRegion] = useState("");
+  const [supAddress, setSupAddress] = useState("");
+  const [supIsExternal, setSupIsExternal] = useState(true);
 
   // New PO Builder
   const [poSupplierId, setPoSupplierId] = useState("");
@@ -90,6 +115,12 @@ export default function ProcurementPage() {
   const [recvAssetsByLine, setRecvAssetsByLine] = useState<
     Record<string, Array<{ assetTag: string; serialNumber: string }>>
   >({});
+
+  // Collapsible Order Messages per Purchase Order
+  const [openMessagePoId, setOpenMessagePoId] = useState<string | null>(null);
+  const [messagesByPo, setMessagesByPo] = useState<Record<string, OrderMessageEntry[]>>({});
+  const [draftMessageByPo, setDraftMessageByPo] = useState<Record<string, string>>({});
+  const [loadingMessagesPoId, setLoadingMessagesPoId] = useState<string | null>(null);
 
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -124,11 +155,21 @@ export default function ProcurementPage() {
     try {
       await apiFetch("/api/suppliers", {
         method: "POST",
-        body: JSON.stringify({ name: supName, contactPerson: supContact, phone: supPhone }),
+        body: JSON.stringify({
+          name: supName,
+          contactPerson: supContact,
+          phone: supPhone,
+          cityRegion: supCityRegion || undefined,
+          address: supAddress || undefined,
+          isExternal: supIsExternal,
+        }),
       });
       setSupName("");
       setSupContact("");
       setSupPhone("");
+      setSupCityRegion("");
+      setSupAddress("");
+      setSupIsExternal(true);
       setMsg("Supplier added.");
       await loadAll();
     } catch (error) {
@@ -266,6 +307,50 @@ export default function ProcurementPage() {
     }
   };
 
+  // Toggle and load order messages thread for a Purchase Order
+  const toggleOrderMessages = async (poId: string) => {
+    if (openMessagePoId === poId) {
+      setOpenMessagePoId(null);
+      return;
+    }
+    setOpenMessagePoId(poId);
+    setLoadingMessagesPoId(poId);
+    try {
+      const res = await apiFetch<{ messages: OrderMessageEntry[] }>(
+        `/api/suppliers/orders/${poId}/messages`
+      );
+      setMessagesByPo((prev) => ({ ...prev, [poId]: res.messages }));
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Failed to load order messages");
+    } finally {
+      setLoadingMessagesPoId(null);
+    }
+  };
+
+  // Post a new message to the Purchase Order thread
+  const sendOrderMessage = async (e: FormEvent, poId: string) => {
+    e.preventDefault();
+    const text = (draftMessageByPo[poId] ?? "").trim();
+    if (!text) return;
+    setErr(null);
+    try {
+      const res = await apiFetch<{ message: OrderMessageEntry }>(
+        `/api/suppliers/orders/${poId}/messages`,
+        {
+          method: "POST",
+          body: JSON.stringify({ message: text }),
+        }
+      );
+      setMessagesByPo((prev) => ({
+        ...prev,
+        [poId]: [...(prev[poId] ?? []), res.message],
+      }));
+      setDraftMessageByPo((prev) => ({ ...prev, [poId]: "" }));
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Failed to send message");
+    }
+  };
+
   return (
     <div>
       <h2 style={{ marginTop: 0 }}>Procurement, Suppliers & Goods Receiving</h2>
@@ -348,7 +433,11 @@ export default function ProcurementPage() {
 
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 <select value={poSupplierId} onChange={(e) => setPoSupplierId(e.target.value)} required style={{ padding: 8 }}>
-                  {suppliers.map((sup) => <option key={sup.id} value={sup.id}>{sup.name}</option>)}
+                  {suppliers.map((sup) => (
+                    <option key={sup.id} value={sup.id}>
+                      {sup.name}{sup.cityRegion ? ` (${sup.cityRegion})` : ""}
+                    </option>
+                  ))}
                 </select>
                 <input placeholder="PO Notes (optional)" value={poNotes} onChange={(e) => setPoNotes(e.target.value)} style={{ flex: 1, padding: 8 }} />
                 <button type="submit" style={{ padding: "8px 16px", background: "#1d4ed8", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer" }}>
@@ -363,48 +452,114 @@ export default function ProcurementPage() {
       {/* 3. Purchase Orders List */}
       <section style={{ marginBottom: 26 }}>
         <h3>3. Purchase Orders & Supplier Deliveries</h3>
-        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
-          <thead>
-            <tr style={{ textAlign: "left", borderBottom: "2px solid #cbd5e1" }}>
-              <th style={{ padding: 8 }}>PO #</th>
-              <th style={{ padding: 8 }}>Supplier</th>
-              <th style={{ padding: 8 }}>Items</th>
-              <th style={{ padding: 8 }}>Total Cost</th>
-              <th style={{ padding: 8 }}>Status</th>
-              <th style={{ padding: 8 }}>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {orders.map((po) => (
-              <tr key={po.id} style={{ borderBottom: "1px solid #e2e8f0" }}>
-                <td style={{ padding: 8, fontWeight: 700 }}>{po.poNumber}</td>
-                <td style={{ padding: 8 }}>{po.supplier.name}</td>
-                <td style={{ padding: 8 }}>
-                  {po.lines.map((l) => (
-                    <div key={l.id}>
-                      {l.item.name}: {l.quantityReceived}/{l.quantityOrdered} {l.item.unit}
-                      {l.requestLine && <span style={{ color: "#64748b" }}> ({l.requestLine.request.requestNumber})</span>}
+        <div style={{ display: "grid", gap: 10 }}>
+          {orders.map((po) => {
+            const matchedSupplier = suppliers.find((s) => s.id === po.supplier.id);
+            const supCityRegion = po.supplier.cityRegion ?? matchedSupplier?.cityRegion;
+            const supAddress = po.supplier.address ?? matchedSupplier?.address;
+            const supExternal = po.supplier.isExternal ?? matchedSupplier?.isExternal ?? true;
+            const isMessagesOpen = openMessagePoId === po.id;
+            const poMessages = messagesByPo[po.id] ?? [];
+
+            return (
+              <div key={po.id} style={{ border: "1px solid #cbd5e1", borderRadius: 8, background: "#fff", padding: 12 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
+                  <div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <strong>{po.poNumber}</strong>
+                      <code>{po.status}</code>
+                      <span>• {po.totalCost.toLocaleString()} ETB</span>
                     </div>
-                  ))}
-                </td>
-                <td style={{ padding: 8 }}>{po.totalCost.toLocaleString()} ETB</td>
-                <td style={{ padding: 8 }}><code>{po.status}</code></td>
-                <td style={{ padding: 8, display: "flex", gap: 6 }}>
-                  {canReceive && ["ORDERED", "PARTIALLY_RECEIVED"].includes(po.status) && (
-                    <button onClick={() => openReceiveModal(po)} style={{ padding: "5px 10px", background: "#0f766e", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 4 }}>
-                      <Truck size={14} /> Receive Goods
+                    <div style={{ fontSize: 13, marginTop: 4 }}>
+                      <strong>{po.supplier.name}</strong>{" "}
+                      <span style={{ fontSize: 11, color: supExternal ? "#1d4ed8" : "#475569" }}>
+                        [{supExternal ? "External Supplier" : "Internal"}]
+                      </span>
+                      {(supCityRegion || supAddress) && (
+                        <span style={{ color: "#475569" }}>
+                          {" "}
+                          — {[supCityRegion, supAddress].filter(Boolean).join(", ")}
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: 13, marginTop: 6 }}>
+                      {po.lines.map((l) => (
+                        <div key={l.id}>
+                          {l.item.name}: {l.quantityReceived}/{l.quantityOrdered} {l.item.unit}
+                          {l.requestLine && <span style={{ color: "#64748b" }}> ({l.requestLine.request.requestNumber})</span>}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      onClick={() => toggleOrderMessages(po.id)}
+                      style={{ padding: "5px 10px", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 4 }}
+                    >
+                      <MessageSquare size={14} /> Order Messages {isMessagesOpen ? "▲" : "▼"}
                     </button>
-                  )}
-                  {canProcure && ["DRAFT", "ORDERED"].includes(po.status) && (
-                    <button onClick={() => cancelPo(po.id)} style={{ padding: "5px 10px", cursor: "pointer" }}>
-                      Cancel
-                    </button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                    {canReceive && ["ORDERED", "PARTIALLY_RECEIVED"].includes(po.status) && (
+                      <button onClick={() => openReceiveModal(po)} style={{ padding: "5px 10px", background: "#0f766e", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                        <Truck size={14} /> Receive Goods
+                      </button>
+                    )}
+                    {canProcure && ["DRAFT", "ORDERED"].includes(po.status) && (
+                      <button onClick={() => cancelPo(po.id)} style={{ padding: "5px 10px", cursor: "pointer" }}>
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Collapsible Order Messages Panel */}
+                {isMessagesOpen && (
+                  <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #e2e8f0", background: "#f8fafc", borderRadius: 6, padding: 10 }}>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: "#334155", marginBottom: 8 }}>
+                      Order Communication ({po.poNumber})
+                    </div>
+                    {loadingMessagesPoId === po.id ? (
+                      <div style={{ fontSize: 12, color: "#64748b" }}>Loading messages...</div>
+                    ) : poMessages.length === 0 ? (
+                      <div style={{ fontSize: 12, color: "#64748b", marginBottom: 8 }}>No messages yet. Start the conversation below.</div>
+                    ) : (
+                      <div style={{ display: "grid", gap: 6, maxHeight: 200, overflowY: "auto", marginBottom: 8 }}>
+                        {poMessages.map((m) => (
+                          <div key={m.id} style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 6, padding: "6px 10px", fontSize: 12 }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", color: "#475569", marginBottom: 2 }}>
+                              <span>
+                                <strong>{m.sender.fullName}</strong> <code>({m.sender.role})</code>
+                              </span>
+                              <span>{new Date(m.createdAt).toLocaleString()}</span>
+                            </div>
+                            <div>{m.message}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <form onSubmit={(e) => sendOrderMessage(e, po.id)} style={{ display: "flex", gap: 6 }}>
+                      <input
+                        placeholder="Write a message to supplier or university approvers..."
+                        value={draftMessageByPo[po.id] ?? ""}
+                        onChange={(e) => setDraftMessageByPo((prev) => ({ ...prev, [po.id]: e.target.value }))}
+                        maxLength={500}
+                        style={{ flex: 1, padding: 6, fontSize: 12 }}
+                      />
+                      <button
+                        type="submit"
+                        style={{ padding: "6px 12px", background: "#1d4ed8", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12 }}
+                      >
+                        <Send size={13} /> Send
+                      </button>
+                    </form>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
       </section>
 
       {/* Goods Receiving Drawer */}
@@ -506,10 +661,16 @@ export default function ProcurementPage() {
       <section>
         <h3>4. Suppliers Directory</h3>
         {canProcure && (
-          <form onSubmit={addSupplier} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+          <form onSubmit={addSupplier} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 12 }}>
             <input placeholder="Supplier Name" value={supName} onChange={(e) => setSupName(e.target.value)} required style={{ padding: 7 }} />
             <input placeholder="Contact Person" value={supContact} onChange={(e) => setSupContact(e.target.value)} style={{ padding: 7 }} />
             <input placeholder="Phone" value={supPhone} onChange={(e) => setSupPhone(e.target.value)} style={{ padding: 7 }} />
+            <input placeholder="City / Region" value={supCityRegion} onChange={(e) => setSupCityRegion(e.target.value)} style={{ padding: 7 }} />
+            <input placeholder="Address" value={supAddress} onChange={(e) => setSupAddress(e.target.value)} style={{ padding: 7 }} />
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 13 }}>
+              <input type="checkbox" checked={supIsExternal} onChange={(e) => setSupIsExternal(e.target.checked)} />
+              External Supplier
+            </label>
             <button type="submit" style={{ padding: "7px 12px", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 4 }}>
               <Plus size={14} /> Add Supplier
             </button>
@@ -519,6 +680,8 @@ export default function ProcurementPage() {
           <thead>
             <tr style={{ textAlign: "left", borderBottom: "2px solid #cbd5e1" }}>
               <th style={{ padding: 8 }}>Supplier</th>
+              <th style={{ padding: 8 }}>Type</th>
+              <th style={{ padding: 8 }}>City / Region & Address</th>
               <th style={{ padding: 8 }}>Contact</th>
               <th style={{ padding: 8 }}>Phone</th>
               <th style={{ padding: 8 }}>POs</th>
@@ -528,6 +691,12 @@ export default function ProcurementPage() {
             {suppliers.map((s) => (
               <tr key={s.id} style={{ borderBottom: "1px solid #e2e8f0" }}>
                 <td style={{ padding: 8, fontWeight: 600 }}>{s.name}</td>
+                <td style={{ padding: 8 }}>
+                  <code>{s.isExternal === false ? "INTERNAL" : "EXTERNAL"}</code>
+                </td>
+                <td style={{ padding: 8 }}>
+                  {[s.cityRegion, s.address].filter(Boolean).join(" — ") || "-"}
+                </td>
                 <td style={{ padding: 8 }}>{s.contactPerson ?? "-"}</td>
                 <td style={{ padding: 8 }}>{s.phone ?? "-"}</td>
                 <td style={{ padding: 8 }}>{s._count?.purchaseOrders ?? 0}</td>

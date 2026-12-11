@@ -4,21 +4,37 @@ import { apiFetch, uploadImageFile } from "../lib/api";
 import { useToast } from "../context/ToastContext";
 import type { CollegeWithDepts } from "../types";
 
+interface BudgetTransactionRow {
+  id: string;
+  type: string;
+  amount: number | string;
+  description?: string | null;
+  createdAt: string;
+  college?: { code?: string; name?: string } | null;
+  supplier?: { name?: string } | null;
+  purchaseOrder?: { poNumber?: string } | null;
+  request?: { requestNumber?: string } | null;
+  createdBy?: { fullName?: string } | null;
+}
+
 export default function AdminOrgPage({ onBrandingChanged }: { onBrandingChanged?: () => void }) {
   const toast = useToast();
   const [colleges, setColleges] = useState<CollegeWithDepts[]>([]);
+  const [transactions, setTransactions] = useState<BudgetTransactionRow[]>([]);
   const [universityName, setUniversityName] = useState("University Inventory System");
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
 
   const load = async () => {
-    const [cRes, bRes] = await Promise.all([
+    const [cRes, bRes, tRes] = await Promise.all([
       apiFetch<{ colleges: CollegeWithDepts[] }>("/api/org/colleges"),
       apiFetch<{ universityName: string; logoUrl: string | null }>("/api/auth/branding"),
+      apiFetch<{ transactions: BudgetTransactionRow[] }>("/api/org/budget-transactions"),
     ]);
     setColleges(cRes.colleges);
     setUniversityName(bRes.universityName);
     setLogoUrl(bRes.logoUrl);
+    setTransactions(tRes.transactions ?? []);
   };
 
   useEffect(() => {
@@ -67,6 +83,28 @@ export default function AdminOrgPage({ onBrandingChanged }: { onBrandingChanged?
     }
   };
 
+  // Allocate additional budget to a college
+  const allocateBudget = async (c: CollegeWithDepts) => {
+    const amountStr = window.prompt(`Amount (ETB) to allocate to ${c.code} — ${c.name}:`);
+    if (!amountStr) return;
+    const amount = Number(amountStr);
+    if (Number.isNaN(amount) || amount <= 0) {
+      toast.error("Enter a valid positive amount.");
+      return;
+    }
+    const description = window.prompt("Allocation note / reference (optional):") ?? undefined;
+    try {
+      await apiFetch(`/api/org/colleges/${c.id}/budget`, {
+        method: "POST",
+        body: JSON.stringify({ amount, description: description || undefined }),
+      });
+      toast.success(`Allocated ${amount.toLocaleString()} ETB to ${c.code}.`);
+      await load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to allocate budget");
+    }
+  };
+
   const addDepartment = async (collegeId: string) => {
     const code = window.prompt("Department Code (e.g., BIO):");
     if (!code) return;
@@ -109,22 +147,78 @@ export default function AdminOrgPage({ onBrandingChanged }: { onBrandingChanged?
       </form>
 
       <div style={{ display: "grid", gap: 16 }}>
-        {colleges.map((c) => (
-          <div key={c.id} style={{ border: "1px solid #e2e8f0", borderRadius: 10, padding: 16 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <h3 style={{ margin: 0 }}>{c.code} — {c.name}</h3>
-              <div style={{ display: "flex", gap: 8 }}>
-                <button onClick={() => renameCollege(c)}>Rename College</button>
-                <button onClick={() => addDepartment(c.id)}>+ Add Department</button>
+        {colleges.map((c) => {
+          // Compute college budget figures and remaining balance
+          const allocatedBudget = Number(c.allocatedBudget ?? 0);
+          const spentBudget = Number(c.spentBudget ?? 0);
+          const remainingBudget = allocatedBudget - spentBudget;
+
+          return (
+            <div key={c.id} style={{ border: "1px solid #e2e8f0", borderRadius: 10, padding: 16 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                <h3 style={{ margin: 0 }}>{c.code} — {c.name}</h3>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button onClick={() => allocateBudget(c)} style={{ background: "#15803d", color: "#fff", border: "none" }}>
+                    + Allocate Budget
+                  </button>
+                  <button onClick={() => renameCollege(c)}>Rename College</button>
+                  <button onClick={() => addDepartment(c.id)}>+ Add Department</button>
+                </div>
               </div>
+
+              <div style={{ display: "flex", gap: 18, flexWrap: "wrap", marginTop: 10, fontSize: 13, color: "#334155" }}>
+                <span>Allocated: <strong>{allocatedBudget.toLocaleString()} ETB</strong></span>
+                <span>Spent: <strong>{spentBudget.toLocaleString()} ETB</strong></span>
+                <span>
+                  Remaining:{" "}
+                  <strong style={{ color: remainingBudget < 0 ? "#b91c1c" : "#15803d" }}>
+                    {remainingBudget.toLocaleString()} ETB
+                  </strong>
+                </span>
+              </div>
+
+              <ul style={{ marginTop: 12, marginBottom: 0 }}>
+                {c.departments.map((d) => (
+                  <li key={d.id}><strong>{d.code}</strong> — {d.name}</li>
+                ))}
+              </ul>
             </div>
-            <ul style={{ marginTop: 12, marginBottom: 0 }}>
-              {c.departments.map((d) => (
-                <li key={d.id}><strong>{d.code}</strong> — {d.name}</li>
-              ))}
-            </ul>
-          </div>
-        ))}
+          );
+        })}
+      </div>
+
+      {/* Budget & Supplier Transactions Table */}
+      <div style={{ marginTop: 28 }}>
+        <h3 style={{ marginBottom: 10 }}>Budget & Supplier Transactions</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Type</th>
+              <th>College / Supplier</th>
+              <th>Reference</th>
+              <th>Description</th>
+              <th>Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            {transactions.map((t) => (
+              <tr key={t.id}>
+                <td>{new Date(t.createdAt).toLocaleDateString()}</td>
+                <td><code>{t.type}</code></td>
+                <td>{t.college?.code ? `${t.college.code} — ${t.college.name ?? ""}` : t.supplier?.name ?? "-"}</td>
+                <td>{t.purchaseOrder?.poNumber || t.request?.requestNumber || "-"}</td>
+                <td>{t.description || "-"}</td>
+                <td>{Number(t.amount).toLocaleString()} ETB</td>
+              </tr>
+            ))}
+            {transactions.length === 0 && (
+              <tr>
+                <td colSpan={6} style={{ color: "#64748b" }}>No budget or supplier transactions recorded yet.</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
       </div>
     </div>
   );

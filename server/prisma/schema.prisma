@@ -61,6 +61,7 @@ enum RequestStatus {
   PENDING_UNIVERSITY
   CHANGES_REQUESTED
   APPROVED_FOR_STORE
+  PAYMENT_AND_DRIVER
   PARTIALLY_ISSUED
   AWAITING_PROCUREMENT
   READY_FOR_ISSUE
@@ -100,6 +101,16 @@ enum MaintenanceStatus {
   IN_PROGRESS
   COMPLETED
   CANCELLED
+  RECEIVED
+  IN_REPAIR
+  FIXED
+  RETURNED
+}
+enum TransactionType {
+  ALLOCATION
+  REQUEST_COMMITMENT
+  PO_PAYMENT
+  REFUND
 }
 
 // ==================== ORGANIZATION & AUTH ====================
@@ -114,6 +125,9 @@ model College {
   departments Department[]
   users       User[]
   requests    Request[]
+  allocatedBudget    Decimal             @default(500000) @db.Decimal(14, 2)
+  spentBudget        Decimal             @default(0) @db.Decimal(14, 2)
+  budgetTransactions BudgetTransaction[]
 }
 
 model Department {
@@ -168,6 +182,9 @@ model User {
   @@index([collegeId])
   @@index([departmentId])
   @@index([supplierId])
+  responsibleMaintenance MaintenanceRecord[] @relation("MaintenanceResponsible")
+  budgetTransactions     BudgetTransaction[] @relation("BudgetActor")
+  orderMessages          OrderMessage[]      @relation("MessageSender")
 }
 
 // ==================== CATALOGUE & ASSETS ====================
@@ -259,6 +276,12 @@ model MaintenanceRecord {
   @@index([category])
   @@index([itemId])
   @@index([assetId])
+  responsiblePersonId   String?
+  responsiblePersonName String?
+  intakeDate            DateTime  @default(now())
+  returnedAt            DateTime?
+  returnedToName        String?
+  responsiblePerson     User?     @relation("MaintenanceResponsible", fields: [responsiblePersonId], references: [id], onDelete: SetNull)
 }
 
 // ==================== REQUEST & APPROVAL ENGINE ====================
@@ -290,6 +313,16 @@ model Request {
   @@index([requesterId])
   @@index([collegeId])
   @@index([departmentId])
+  necessityJustification String?
+  exceedsBudget          Boolean             @default(false)
+  remindWhenAvailable    Boolean             @default(false)
+  reminderNotifiedAt     DateTime?
+  fulfillmentRoute       String?
+  paymentReference       String?
+  paymentClearedAt       DateTime?
+  driverName             String?
+  driverPlate            String?
+  budgetTransactions     BudgetTransaction[]
 }
 
 model RequestLine {
@@ -340,6 +373,9 @@ model Supplier {
 
   users          User[]
   purchaseOrders PurchaseOrder[]
+  isExternal         Boolean             @default(true)
+  cityRegion         String?
+  budgetTransactions BudgetTransaction[]
 }
 
 model PurchaseOrder {
@@ -364,6 +400,8 @@ model PurchaseOrder {
 
   @@index([status])
   @@index([supplierId])
+  messages           OrderMessage[]
+  budgetTransactions BudgetTransaction[]
 }
 
 model PurchaseOrderLine {
@@ -438,4 +476,39 @@ model SystemSetting {
   value       String
   description String?
   updatedAt   DateTime @updatedAt
+}
+model BudgetTransaction {
+  id                String          @id @default(cuid())
+  transactionNumber String          @unique
+  type              TransactionType
+  amount            Decimal         @db.Decimal(14, 2)
+  description       String
+  collegeId         String?
+  supplierId        String?
+  requestId         String?
+  purchaseOrderId   String?
+  createdById       String
+  createdAt         DateTime        @default(now())
+
+  college       College?       @relation(fields: [collegeId], references: [id], onDelete: SetNull)
+  supplier      Supplier?      @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  request       Request?       @relation(fields: [requestId], references: [id], onDelete: SetNull)
+  purchaseOrder PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id], onDelete: SetNull)
+  createdBy     User           @relation("BudgetActor", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([collegeId])
+  @@index([supplierId])
+}
+
+model OrderMessage {
+  id              String        @id @default(cuid())
+  purchaseOrderId String
+  senderId        String
+  message         String
+  createdAt       DateTime      @default(now())
+
+  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  sender          User          @relation("MessageSender", fields: [senderId], references: [id], onDelete: Restrict)
+
+  @@index([purchaseOrderId, createdAt])
 }

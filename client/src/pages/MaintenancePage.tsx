@@ -10,9 +10,13 @@ interface MaintenanceRow {
   id: string;
   recordNumber: string;
   category: "SERVICE_CARE" | "GARAGE_MAINTENANCE" | "REPAIR" | "INSPECTION";
-  status: "OPEN" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED";
+  status: "RECEIVED" | "IN_REPAIR" | "FIXED" | "RETURNED" | "CANCELLED";
   vehicleOrUnitLabel: string | null;
   odometerOrHours: string | null;
+  responsiblePersonName: string | null;
+  intakeDate: string | null;
+  returnedAt: string | null;
+  returnedToName: string | null;
   issueDescription: string;
   actionTaken: string | null;
   cost: number;
@@ -39,6 +43,8 @@ export default function MaintenancePage() {
   const [assetId, setAssetId] = useState("");
   const [vehicleOrUnitLabel, setVehicleOrUnitLabel] = useState("");
   const [odometerOrHours, setOdometerOrHours] = useState("");
+  const [responsiblePersonName, setResponsiblePersonName] = useState("");
+  const [intakeDate, setIntakeDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [issueDescription, setIssueDescription] = useState("");
   const [performedByName, setPerformedByName] = useState("");
   const [cost, setCost] = useState("0");
@@ -76,6 +82,8 @@ export default function MaintenancePage() {
           assetId: assetId || null,
           vehicleOrUnitLabel: vehicleOrUnitLabel || undefined,
           odometerOrHours: odometerOrHours || undefined,
+          responsiblePersonName: responsiblePersonName || undefined,
+          intakeDate: intakeDate || undefined,
           issueDescription,
           performedByName: performedByName || undefined,
           cost: Number(cost),
@@ -95,24 +103,43 @@ export default function MaintenancePage() {
   const setActionDefaults = () => {
     setVehicleOrUnitLabel("");
     setOdometerOrHours("");
+    setResponsiblePersonName("");
+    setIntakeDate(new Date().toISOString().slice(0, 10));
     setPerformedByName("");
     setCost("0");
     setNextServiceDate("");
   };
 
+  // Step through RECEIVED -> IN_REPAIR -> FIXED -> RETURNED
   const updateStatus = async (row: MaintenanceRow, status: MaintenanceRow["status"]) => {
     let actionTaken: string | undefined;
+    let returnedToName: string | undefined;
     let restoreAssetAvailable = false;
-    if (status === "COMPLETED") {
-      actionTaken = window.prompt("Work / service completed summary:", row.actionTaken || "Serviced and tested") ?? undefined;
+
+    if (status === "FIXED") {
+      actionTaken =
+        window.prompt("Work / repair completed summary:", row.actionTaken || "Repaired and tested") ??
+        undefined;
+      if (row.asset?.status === "MAINTENANCE") {
+        restoreAssetAvailable = window.confirm("Restore linked asset status back to AVAILABLE?");
+      }
+    } else if (status === "RETURNED") {
+      const enteredName = window.prompt(
+        "Returned to (recipient name):",
+        row.responsiblePersonName || "Responsible Staff"
+      );
+      if (enteredName === null) return;
+      returnedToName = enteredName.trim() || row.responsiblePersonName || "Responsible Staff";
+
       if (row.asset?.status === "MAINTENANCE") {
         restoreAssetAvailable = window.confirm("Restore linked asset status back to AVAILABLE?");
       }
     }
+
     try {
       await apiFetch(`/api/maintenance/${row.id}`, {
         method: "PATCH",
-        body: JSON.stringify({ status, actionTaken, restoreAssetAvailable }),
+        body: JSON.stringify({ status, actionTaken, returnedToName, restoreAssetAvailable }),
       });
       toast.success(`Updated ${row.recordNumber} → ${status}`);
       await loadAll();
@@ -135,9 +162,10 @@ export default function MaintenancePage() {
           </span>
           <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
             <option value="">All Statuses</option>
-            <option value="OPEN">OPEN</option>
-            <option value="IN_PROGRESS">IN_PROGRESS</option>
-            <option value="COMPLETED">COMPLETED</option>
+            <option value="RECEIVED">RECEIVED</option>
+            <option value="IN_REPAIR">IN_REPAIR</option>
+            <option value="FIXED">FIXED</option>
+            <option value="RETURNED">RETURNED</option>
           </select>
         </div>
       </div>
@@ -165,6 +193,8 @@ export default function MaintenancePage() {
 
             <input placeholder="Garage Vehicle / Unit (if not serialized)" value={vehicleOrUnitLabel} onChange={(e) => setVehicleOrUnitLabel(e.target.value)} />
             <input placeholder="Odometer / Runtime Hrs" value={odometerOrHours} onChange={(e) => setOdometerOrHours(e.target.value)} />
+            <input placeholder="Responsible Person" value={responsiblePersonName} onChange={(e) => setResponsiblePersonName(e.target.value)} />
+            <input type="date" value={intakeDate} onChange={(e) => setIntakeDate(e.target.value)} title="Intake Date" />
             <input placeholder="Technician / Garage Name" value={performedByName} onChange={(e) => setPerformedByName(e.target.value)} />
             <input type="number" min={0} step="0.01" placeholder="Cost (ETB)" value={cost} onChange={(e) => setCost(e.target.value)} />
             <input type="date" value={nextServiceDate} onChange={(e) => setNextServiceDate(e.target.value)} title="Next Service Due Date" />
@@ -197,6 +227,7 @@ export default function MaintenancePage() {
             <th>Record #</th>
             <th>Type</th>
             <th>Item / Garage Unit</th>
+            <th>Responsible & Intake</th>
             <th>Issue & Action</th>
             <th>Cost</th>
             <th>Next Service</th>
@@ -214,6 +245,18 @@ export default function MaintenancePage() {
                 {r.odometerOrHours && <div style={{ fontSize: 12, color: "#64748b" }}>{r.odometerOrHours}</div>}
               </td>
               <td>
+                <div>{r.responsiblePersonName || "-"}</div>
+                <div style={{ fontSize: 12, color: "#64748b" }}>
+                  In: {r.intakeDate ? new Date(r.intakeDate).toLocaleDateString() : new Date(r.serviceDate).toLocaleDateString()}
+                </div>
+                {r.returnedToName && (
+                  <div style={{ fontSize: 12, color: "#0f766e" }}>
+                    Returned to: {r.returnedToName}
+                    {r.returnedAt ? ` (${new Date(r.returnedAt).toLocaleDateString()})` : ""}
+                  </div>
+                )}
+              </td>
+              <td>
                 <div>{r.issueDescription}</div>
                 {r.actionTaken && <div style={{ fontSize: 12, color: "#15803d" }}>Done: {r.actionTaken}</div>}
               </td>
@@ -222,12 +265,23 @@ export default function MaintenancePage() {
               <td><StatusBadge status={r.status} /></td>
               {canEdit && (
                 <td style={{ display: "flex", gap: 6 }}>
-                  {r.status === "OPEN" && (
-                    <button onClick={() => updateStatus(r, "IN_PROGRESS")}>Start</button>
+                  {r.status === "RECEIVED" && (
+                    <button onClick={() => updateStatus(r, "IN_REPAIR")}>Start Repair</button>
                   )}
-                  {["OPEN", "IN_PROGRESS"].includes(r.status) && (
-                    <button onClick={() => updateStatus(r, "COMPLETED")} style={{ background: "#15803d", color: "#fff", border: "none" }}>
-                      Complete
+                  {r.status === "IN_REPAIR" && (
+                    <button
+                      onClick={() => updateStatus(r, "FIXED")}
+                      style={{ background: "#15803d", color: "#fff", border: "none" }}
+                    >
+                      Mark Fixed
+                    </button>
+                  )}
+                  {r.status === "FIXED" && (
+                    <button
+                      onClick={() => updateStatus(r, "RETURNED")}
+                      style={{ background: "#0f766e", color: "#fff", border: "none" }}
+                    >
+                      Return
                     </button>
                   )}
                 </td>

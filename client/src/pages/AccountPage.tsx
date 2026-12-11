@@ -25,7 +25,13 @@ export default function AccountPage() {
     try {
       const url = await uploadImageFile("profiles", file);
       setAvatarUrl(url);
-      toast.success("Photo uploaded! Click Save Profile to apply.");
+      // Persist avatar immediately and refresh auth context so app-wide headers/avatars update without reload
+      await apiFetch("/api/auth/profile", {
+        method: "PATCH",
+        body: JSON.stringify({ fullName, email, phone, jobTitle, avatarUrl: url }),
+      });
+      await refreshUser();
+      toast.success("Profile picture updated.");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Upload failed");
     } finally {
@@ -70,7 +76,11 @@ export default function AccountPage() {
         <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
           <UserAvatar fullName={fullName || user?.fullName || "User"} avatarUrl={avatarUrl} size={64} />
           <div style={{ display: "grid", gap: 6 }}>
-            <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleAvatarChange} disabled={uploading} />
+            {/* Labeled upload control for changing the user profile picture */}
+            <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+              Upload / Change Profile Picture
+              <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleAvatarChange} disabled={uploading} />
+            </label>
             {avatarUrl && (
               <button type="button" onClick={() => setAvatarUrl(null)} style={{ width: "fit-content", fontSize: 12 }}>
                 Remove Picture

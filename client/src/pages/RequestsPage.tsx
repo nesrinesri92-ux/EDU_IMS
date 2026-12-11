@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Check, X, RotateCcw, Send, PackageCheck, Clock } from "lucide-react";
+import { Check, X, RotateCcw, Send, PackageCheck, Clock, Truck } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 import StatusBadge from "../components/StatusBadge";
@@ -36,6 +36,13 @@ interface RequestRecord {
   id: string;
   requestNumber: string;
   purpose: string;
+  necessityJustification?: string | null;
+  remindWhenAvailable?: boolean;
+  exceedsBudget?: boolean;
+  fulfillmentRoute?: string | null;
+  paymentReference?: string | null;
+  driverName?: string | null;
+  driverPlate?: string | null;
   priority: "LOW" | "NORMAL" | "URGENT";
   neededByDate: string | null;
   status: string;
@@ -63,6 +70,8 @@ export default function RequestsPage() {
   // Create/Edit Request Builder
   const [editingRequestId, setEditingRequestId] = useState<string | null>(null);
   const [purpose, setPurpose] = useState("");
+  const [necessityJustification, setNecessityJustification] = useState("");
+  const [remindWhenAvailable, setRemindWhenAvailable] = useState(false);
   const [priority, setPriority] = useState<"LOW" | "NORMAL" | "URGENT">("NORMAL");
   const [neededByDate, setNeededByDate] = useState("");
   const [draftLines, setDraftLines] = useState<Array<{ itemId: string; quantityRequested: number }>>([]);
@@ -74,6 +83,7 @@ export default function RequestsPage() {
 
   const canCreate = user?.role === "STAFF" || user?.role === "DEPT_HEAD";
   const isStore = user?.role === "STORE_KEEPER" || user?.role === "ADMIN";
+  const canDispatchPaymentDriver = ["ADMIN", "STORE_KEEPER", "PROCUREMENT"].includes(user?.role ?? "");
 
   const loadAll = async () => {
     try {
@@ -117,6 +127,7 @@ export default function RequestsPage() {
     ) {
       return true;
     }
+    if (r.status === "PAYMENT_AND_DRIVER" && canDispatchPaymentDriver) return true;
     if (r.status === "CHANGES_REQUESTED" && r.requesterId === user.id) return true;
     if (r.status === "ISSUED_PENDING_CONFIRMATION" && r.requesterId === user.id) return true;
     return false;
@@ -140,8 +151,12 @@ export default function RequestsPage() {
     setMsg(null);
     setErr(null);
     try {
+      // Enforce request form source, necessity justification, and availability reminder flag
       const payload = {
+        source: "REQUEST_FORM" as const,
         purpose,
+        necessityJustification,
+        remindWhenAvailable,
         priority,
         neededByDate: neededByDate || undefined,
         lines: draftLines,
@@ -165,6 +180,8 @@ export default function RequestsPage() {
       }
       setEditingRequestId(null);
       setPurpose("");
+      setNecessityJustification("");
+      setRemindWhenAvailable(false);
       setPriority("NORMAL");
       setNeededByDate("");
       setDraftLines([]);
@@ -213,6 +230,29 @@ export default function RequestsPage() {
       await loadAll();
     } catch (error) {
       setErr(error instanceof Error ? error.message : "Fulfillment failed");
+    }
+  };
+
+  // Record payment clearance & driver dispatch for PAYMENT_AND_DRIVER requests
+  const handlePaymentAndDriver = async (reqId: string) => {
+    setErr(null);
+    setMsg(null);
+    const paymentReference = window.prompt("Enter payment / voucher reference:")?.trim();
+    if (!paymentReference) return;
+    const driverName = window.prompt("Enter assigned driver full name:")?.trim();
+    if (!driverName) return;
+    const driverPlate = window.prompt("Enter vehicle plate number:")?.trim();
+    if (!driverPlate) return;
+
+    try {
+      await apiFetch(`/api/requests/${reqId}/payment-driver`, {
+        method: "POST",
+        body: JSON.stringify({ paymentReference, driverName, driverPlate }),
+      });
+      setMsg("Payment & driver dispatch recorded. Awaiting requester receipt confirmation.");
+      await loadAll();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Failed to record payment & driver dispatch");
     }
   };
 
@@ -333,21 +373,36 @@ export default function RequestsPage() {
             </ul>
           )}
 
-          <div style={{ display: "flex", gap: 8 }}>
+          <div style={{ display: "grid", gap: 8 }}>
             <input
               placeholder="Purpose (e.g., Semester lab chemicals for CS 301)"
               value={purpose}
               onChange={(e) => setPurpose(e.target.value)}
               required
-              style={{ flex: 1 }}
             />
-            <button
-              type="submit"
-              disabled={draftLines.length === 0}
-              style={{ background: "#1d4ed8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 6 }}
-            >
-              <Send size={15} /> {editingRequestId ? "Resubmit" : "Submit Request"}
-            </button>
+            <input
+              placeholder="Necessity Justification (explain why these items and quantities are needed)"
+              value={necessityJustification}
+              onChange={(e) => setNecessityJustification(e.target.value)}
+              required
+            />
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={remindWhenAvailable}
+                  onChange={(e) => setRemindWhenAvailable(e.target.checked)}
+                />
+                Remind me when available if out of stock
+              </label>
+              <button
+                type="submit"
+                disabled={draftLines.length === 0}
+                style={{ background: "#1d4ed8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 6 }}
+              >
+                <Send size={15} /> {editingRequestId ? "Resubmit" : "Submit Request"}
+              </button>
+            </div>
           </div>
         </form>
       )}
@@ -406,6 +461,16 @@ export default function RequestsPage() {
 
           <RequestStepper status={selectedReq.status} />
           <p style={{ color: "#475569", marginTop: 6 }}>{selectedReq.purpose}</p>
+          {selectedReq.necessityJustification && (
+            <p style={{ color: "#334155", fontSize: 13, marginTop: 4 }}>
+              <strong>Necessity Justification:</strong> {selectedReq.necessityJustification}
+            </p>
+          )}
+          {selectedReq.paymentReference && (
+            <p style={{ color: "#4338ca", fontSize: 13, marginTop: 4 }}>
+              <strong>Payment & Dispatch:</strong> Ref {selectedReq.paymentReference} — Driver {selectedReq.driverName} ({selectedReq.driverPlate})
+            </p>
+          )}
 
           {selectedReq.rejectionReason && (
             <p style={{ color: "#991b1b", background: "#fee2e2", padding: 8, borderRadius: 6 }}>
@@ -497,11 +562,22 @@ export default function RequestsPage() {
               </button>
             )}
 
+            {canDispatchPaymentDriver && selectedReq.status === "PAYMENT_AND_DRIVER" && (
+              <button
+                onClick={() => handlePaymentAndDriver(selectedReq.id)}
+                style={{ background: "#6d28d9", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 6 }}
+              >
+                <Truck size={15} /> Record Payment & Driver Dispatch
+              </button>
+            )}
+
             {selectedReq.status === "CHANGES_REQUESTED" && selectedReq.requesterId === user?.id && (
               <button
                 onClick={() => {
                   setEditingRequestId(selectedReq.id);
                   setPurpose(selectedReq.purpose);
+                  setNecessityJustification(selectedReq.necessityJustification ?? "");
+                  setRemindWhenAvailable(Boolean(selectedReq.remindWhenAvailable));
                   setPriority(selectedReq.priority);
                   setNeededByDate(selectedReq.neededByDate ? selectedReq.neededByDate.slice(0, 10) : "");
                   setDraftLines(selectedReq.lines.map((l) => ({ itemId: l.itemId, quantityRequested: l.quantityRequested })));

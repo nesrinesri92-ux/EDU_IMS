@@ -172,5 +172,66 @@ router.get(
     }
   }
 );
+router.post("/colleges/:id/budget", requireRoles(Role.ADMIN, Role.UNIVERSITY_APPROVER), async (req, res, next) => {
+  try {
+    const collegeId = String(req.params.id);
+    const { amount, description } = z
+      .object({
+        amount: z.coerce.number().positive("Allocation must be positive"),
+        description: z.string().trim().min(3).max(200),
+      })
+      .parse(req.body);
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const col = await tx.college.update({
+        where: { id: collegeId },
+        data: { allocatedBudget: { increment: amount.toFixed(2) } },
+      });
+      const count = await tx.budgetTransaction.count();
+      await tx.budgetTransaction.create({
+        data: {
+          transactionNumber: `TXN-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`,
+          type: "ALLOCATION",
+          amount: amount.toFixed(2),
+          description,
+          collegeId: col.id,
+          createdById: req.user!.id,
+        },
+      });
+      return col;
+    });
+
+    res.json({ college: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/budget-transactions", async (req, res, next) => {
+  try {
+    const user = req.user!;
+    const where: Record<string, unknown> = {};
+    if (user.role === Role.COLLEGE_APPROVER && user.collegeId) where.collegeId = user.collegeId;
+    if (user.role === Role.DEPT_HEAD || user.role === Role.STAFF) {
+      return res.json({ transactions: [] });
+    }
+    const txns = await prisma.budgetTransaction.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+      take: 100,
+      include: {
+        college: { select: { code: true, name: true } },
+        supplier: { select: { name: true } },
+        request: { select: { requestNumber: true } },
+        purchaseOrder: { select: { poNumber: true } },
+      },
+    });
+    res.json({
+      transactions: txns.map((t) => ({ ...t, amount: Number(t.amount) })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
 
 export default router;

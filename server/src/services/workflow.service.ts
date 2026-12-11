@@ -1,8 +1,10 @@
 import {
   ApprovalDecision,
+  TransactionType,
   ItemType,
   MovementType,
   RequestPriority,
+  
   RequestStatus,
   Role,
 } from "../generated/prisma/client.js";
@@ -11,8 +13,8 @@ import { AppError } from "../lib/errors.js";
 import { applyConsumableMovement, issueAssetUnit } from "./stock.service.js";
 
 /**
- * Pure state-machine helper: decides next status after Dept Head approves.
- * Tested directly by Vitest.
+- Pure state-machine helper: decides next status after Dept Head approves.
+- Tested directly by Vitest.
  */
 export function evaluateDeptHeadApprovalTransition(params: {
   hasAnyAsset: boolean;
@@ -42,7 +44,37 @@ export async function getSmallRequestMaxCost(): Promise<number> {
   return Number(setting?.value ?? 5000);
 }
 
+export function checkCollegeBudget(params: {
+  allocatedBudget: number;
+  spentBudget: number;
+  requestCost: number;
+}): { remainingBudget: number; exceedsBudget: boolean } {
+  const remainingBudget = params.allocatedBudget - params.spentBudget;
+  return {
+    remainingBudget,
+    exceedsBudget: params.requestCost > remainingBudget,
+  };
+}
+
+export function evaluateRequestRouting(params: {
+  allLinesInStore: boolean;
+}): "STORE_PAYMENT_DRIVER" | "UNIVERSITY_PROCUREMENT" {
+  return params.allLinesInStore ? "STORE_PAYMENT_DRIVER" : "UNIVERSITY_PROCUREMENT";
+}
+
+export function canBroadcastRequest(status: RequestStatus): boolean {
+  return (
+    status !== RequestStatus.PENDING_DEPT_HEAD &&
+    status !== RequestStatus.CHANGES_REQUESTED &&
+    status !== RequestStatus.REJECTED &&
+    status !== RequestStatus.CANCELLED
+  );
+}
+
+// Create request with necessity justification, availability reminder flag, budget flag, and fulfillment route
 export async function createRequest(params: {
+  necessityJustification: string;
+  remindWhenAvailable?: boolean;
   requesterId: string;
   purpose: string;
   priority?: RequestPriority;
@@ -59,6 +91,14 @@ export async function createRequest(params: {
     );
   }
 
+  // Load requester's college to evaluate available budget against estimated request cost
+  const college = await prisma.college.findUnique({
+    where: { id: requester.collegeId },
+  });
+  if (!college) {
+    throw new AppError(404, "Requester's college was not found.");
+  }
+
   const itemIds = params.lines.map((l) => l.itemId);
   const items = await prisma.item.findMany({
     where: { id: { in: itemIds }, isActive: true },
@@ -73,6 +113,18 @@ export async function createRequest(params: {
     const item = itemMap.get(line.itemId)!;
     totalCost += Number(item.estimatedUnitCost) * line.quantityRequested;
   }
+
+  const { exceedsBudget } = checkCollegeBudget({
+    allocatedBudget: Number(college.allocatedBudget),
+    spentBudget: Number(college.spentBudget),
+    requestCost: totalCost,
+  });
+
+  // Check store stock across all lines and determine fulfillment route
+  const allLinesInStore = params.lines.every(
+    (l) => itemMap.get(l.itemId)!.currentStock >= l.quantityRequested
+  );
+  const fulfillmentRoute = evaluateRequestRouting({ allLinesInStore });
 
   // Segregation of duties: if a DEPT_HEAD submits their own request, route to PENDING_COLLEGE
   const submittedByHead = requester.role === Role.DEPT_HEAD;
@@ -111,6 +163,10 @@ export async function createRequest(params: {
       data: {
         requestNumber,
         purpose: params.purpose,
+        necessityJustification: params.necessityJustification,
+        remindWhenAvailable: Boolean(params.remindWhenAvailable),
+        exceedsBudget,
+        fulfillmentRoute,
         priority: params.priority ?? RequestPriority.NORMAL,
         neededByDate: params.neededByDate ? new Date(params.neededByDate) : null,
         status: initialStatus,
@@ -306,13 +362,34 @@ export async function actOnApproval(params: {
     });
   }
 
-  // APPROVE transition
+  // Re-check remaining college budget before approving at any level
+  const college = await prisma.college.findUnique({
+    where: { id: reqRecord.collegeId },
+  });
+  if (!college) {
+    throw new AppError(404, "Requesting college not found.");
+  }
+
+  const requestCost = Number(reqRecord.totalEstimatedCost);
+  const { exceedsBudget } = checkCollegeBudget({
+    allocatedBudget: Number(college.allocatedBudget),
+    spentBudget: Number(college.spentBudget),
+    requestCost,
+  });
+
+  if (exceedsBudget) {
+    throw new AppError(
+      409,
+      "Request exceeds remaining college budget. Request a budget allocation or reduce quantities."
+    );
+  }
+
   if (reqRecord.status === RequestStatus.PENDING_DEPT_HEAD) {
     const maxSmallCost = await getSmallRequestMaxCost();
     const hasAnyAsset = reqRecord.lines.some((l) => l.item.type === ItemType.ASSET);
     const { nextStatus, skippedCollegeAndUniversity } = evaluateDeptHeadApprovalTransition({
       hasAnyAsset,
-      totalEstimatedCost: Number(reqRecord.totalEstimatedCost),
+      totalEstimatedCost: requestCost,
       smallRequestMaxCost: maxSmallCost,
     });
 
@@ -347,12 +424,42 @@ export async function actOnApproval(params: {
       );
     }
 
-    return prisma.request.update({
-      where: { id: reqRecord.id },
-      data: {
-        status: nextStatus,
-        approvalSteps: { create: stepsToCreate },
-      },
+    return prisma.$transaction(async (tx) => {
+      const updated = await tx.request.update({
+        where: { id: reqRecord.id },
+        data: {
+          status: nextStatus,
+          exceedsBudget: false,
+          approvalSteps: { create: stepsToCreate },
+        },
+      });
+
+      // Record REQUEST_COMMITMENT and increment college spentBudget when moving to APPROVED_FOR_STORE
+      if (
+        nextStatus === RequestStatus.APPROVED_FOR_STORE &&
+        reqRecord.fulfillmentRoute === "STORE_PAYMENT_DRIVER"
+      ) {
+        await tx.college.update({
+          where: { id: college.id },
+          data: {
+            spentBudget: { increment: requestCost },
+          },
+        });  
+
+        await tx.budgetTransaction.create({
+          data: {
+            transactionNumber: `BTX-${reqRecord.requestNumber}`,
+            collegeId: college.id,
+            requestId: reqRecord.id,
+            type: TransactionType.REQUEST_COMMITMENT,
+            amount: requestCost.toFixed(2),
+            description: `Budget commitment for ${reqRecord.requestNumber}`,
+            createdById: params.actor.id,
+          },
+        });
+      }
+
+      return updated;
     });
   }
 
@@ -361,19 +468,49 @@ export async function actOnApproval(params: {
       ? RequestStatus.PENDING_UNIVERSITY
       : RequestStatus.APPROVED_FOR_STORE;
 
-  return prisma.request.update({
-    where: { id: reqRecord.id },
-    data: {
-      status: nextStatus,
-      approvalSteps: {
-        create: {
-          level: currentLevel,
-          decision: ApprovalDecision.APPROVED,
-          actorId: params.actor.id,
-          comment: params.comment?.trim() || null,
+  return prisma.$transaction(async (tx) => {
+    const updated = await tx.request.update({
+      where: { id: reqRecord.id },
+      data: {
+        status: nextStatus,
+        exceedsBudget: false,
+        approvalSteps: {
+          create: {
+            level: currentLevel,
+            decision: ApprovalDecision.APPROVED,
+            actorId: params.actor.id,
+            comment: params.comment?.trim() || null,
+          },
         },
       },
-    },
+    });
+
+    // Record REQUEST_COMMITMENT and increment college spentBudget when moving to APPROVED_FOR_STORE
+    if (
+      nextStatus === RequestStatus.APPROVED_FOR_STORE &&
+      reqRecord.fulfillmentRoute === "STORE_PAYMENT_DRIVER"
+    ) {
+      await tx.college.update({
+        where: { id: college.id },
+        data: {
+          spentBudget: { increment: requestCost },
+        },
+      });
+
+      await tx.budgetTransaction.create({
+        data: {
+          transactionNumber: `BTX-${reqRecord.requestNumber}`,
+          collegeId: college.id,
+          requestId: reqRecord.id,
+          type: TransactionType.REQUEST_COMMITMENT,
+          amount: requestCost.toFixed(2),
+          description: `Budget commitment for ${reqRecord.requestNumber}`,
+          createdById: params.actor.id,
+        },
+      });
+    }
+
+    return updated;
   });
 }
 
@@ -504,7 +641,7 @@ export async function processStoreFulfillment(params: {
 
     let nextStatus: RequestStatus;
     if (totalRemainingAcrossAllLines === 0) {
-      nextStatus = RequestStatus.ISSUED_PENDING_CONFIRMATION;
+      nextStatus = RequestStatus.PAYMENT_AND_DRIVER;
     } else if (totalIssuedAcrossAllLines > 0) {
       nextStatus = RequestStatus.PARTIALLY_ISSUED;
     } else {
@@ -512,8 +649,8 @@ export async function processStoreFulfillment(params: {
     }
 
     const summary =
-      nextStatus === RequestStatus.ISSUED_PENDING_CONFIRMATION
-        ? "All items issued from Central Store. Awaiting requester confirmation."
+      nextStatus === RequestStatus.PAYMENT_AND_DRIVER
+        ? "All items issued from Central Store. Routed to Payment & Driver handling."
         : issuedAnythingNow
         ? "Available stock issued. Remaining shortage forwarded to Procurement."
         : "Out of stock in Central Store. Forwarded to Procurement.";
@@ -558,6 +695,39 @@ export async function confirmRequestReceipt(requestId: string, requesterId: stri
           decision: ApprovalDecision.APPROVED,
           actorId: requesterId,
           comment: "Requester confirmed physical receipt of all items.",
+        },
+      },
+    },
+  });
+}
+
+export async function dispatchPaymentAndDriver(params: {
+  requestId: string;
+  actorId: string;
+  paymentReference: string;
+  driverName: string;
+  driverPlate: string;
+}) {
+  const reqRecord = await prisma.request.findUnique({ where: { id: params.requestId } });
+  if (!reqRecord) throw new AppError(404, "Request not found.");
+  if (reqRecord.status !== RequestStatus.PAYMENT_AND_DRIVER) {
+    throw new AppError(409, "Request is not awaiting payment & driver handling.");
+  }
+
+  return prisma.request.update({
+    where: { id: reqRecord.id },
+    data: {
+      status: RequestStatus.ISSUED_PENDING_CONFIRMATION,
+      paymentReference: params.paymentReference,
+      paymentClearedAt: new Date(),
+      driverName: params.driverName,
+      driverPlate: params.driverPlate,
+      approvalSteps: {
+        create: {
+          level: "PAYMENT_DRIVER",
+          decision: ApprovalDecision.APPROVED,
+          actorId: params.actorId,
+          comment: `Payment Ref: ${params.paymentReference} | Driver: ${params.driverName} (${params.driverPlate})`,
         },
       },
     },

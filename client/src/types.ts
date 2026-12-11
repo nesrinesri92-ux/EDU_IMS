@@ -22,6 +22,8 @@ export interface DepartmentSummary {
 }
 
 export interface CollegeWithDepts extends CollegeSummary {
+  allocatedBudget: number;
+  spentBudget: number;
   departments: DepartmentSummary[];
 }
 

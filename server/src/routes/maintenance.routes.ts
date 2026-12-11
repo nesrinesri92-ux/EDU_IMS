@@ -51,12 +51,15 @@ router.get("/", async (req, res, next) => {
   }
 });
 
+// Maintenance intake schema including responsible person and intake date
 const createMaintenanceSchema = z.object({
   category: z.enum(["SERVICE_CARE", "GARAGE_MAINTENANCE", "REPAIR", "INSPECTION"]),
   itemId: z.string().nullable().optional(),
   assetId: z.string().nullable().optional(),
   vehicleOrUnitLabel: z.string().trim().max(120).optional(),
   odometerOrHours: z.string().trim().max(60).optional(),
+  responsiblePersonName: z.string().trim().max(120).optional(),
+  intakeDate: z.string().optional(),
   issueDescription: z.string().trim().min(3, "Description is required").max(400),
   actionTaken: z.string().trim().max(400).optional(),
   cost: z.coerce.number().min(0).default(0),
@@ -110,15 +113,18 @@ router.post(
         const count = await tx.maintenanceRecord.count();
         const recordNumber = `MNT-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`;
 
+        // Default new maintenance records to RECEIVED status with intake metadata
         return tx.maintenanceRecord.create({
           data: {
             recordNumber,
             category: input.category as MaintenanceCategory,
-            status: MaintenanceStatus.OPEN,
+            status: MaintenanceStatus.RECEIVED,
             itemId: resolvedItemId,
             assetId: input.assetId || null,
             vehicleOrUnitLabel: input.vehicleOrUnitLabel || null,
             odometerOrHours: input.odometerOrHours || null,
+            responsiblePersonName: input.responsiblePersonName || null,
+            intakeDate: input.intakeDate ? new Date(input.intakeDate) : new Date(),
             issueDescription: input.issueDescription,
             actionTaken: input.actionTaken || null,
             cost: input.cost.toFixed(2),
@@ -151,9 +157,11 @@ router.patch(
   async (req, res, next) => {
     try {
       const id = String(req.params.id);
+      // Support RECEIVED -> IN_REPAIR -> FIXED -> RETURNED status transitions and return details
       const input = z
         .object({
-          status: z.enum(["OPEN", "IN_PROGRESS", "COMPLETED", "CANCELLED"]).optional(),
+          status: z.enum(["RECEIVED", "IN_REPAIR", "FIXED", "RETURNED", "CANCELLED"]).optional(),
+          returnedToName: z.string().trim().max(120).optional(),
           actionTaken: z.string().trim().max(400).optional(),
           cost: z.coerce.number().min(0).optional(),
           nextServiceDate: z.string().nullable().optional(),
@@ -165,10 +173,22 @@ router.patch(
         const existing = await tx.maintenanceRecord.findUnique({ where: { id } });
         if (!existing) throw new AppError(404, "Maintenance record not found.");
 
+        // Stamp return date and recipient when transitioning to RETURNED
+        const isReturning = input.status === "RETURNED";
+        const resolvedReturnedToName = isReturning
+          ? input.returnedToName || existing.responsiblePersonName || "Responsible Staff"
+          : undefined;
+
         const record = await tx.maintenanceRecord.update({
           where: { id },
           data: {
             ...(input.status !== undefined ? { status: input.status as MaintenanceStatus } : {}),
+            ...(isReturning
+              ? {
+                  returnedAt: new Date(),
+                  returnedToName: resolvedReturnedToName,
+                }
+              : {}),
             ...(input.actionTaken !== undefined ? { actionTaken: input.actionTaken } : {}),
             ...(input.cost !== undefined ? { cost: input.cost.toFixed(2) } : {}),
             ...(input.nextServiceDate !== undefined
@@ -179,7 +199,7 @@ router.patch(
 
         if (
           input.restoreAssetAvailable &&
-          input.status === "COMPLETED" &&
+          (input.status === "FIXED" || input.status === "RETURNED") &&
           existing.assetId
         ) {
           const asset = await tx.asset.findUnique({ where: { id: existing.assetId } });
