@@ -1,24 +1,18 @@
- 
 import {
   ApprovalDecision,
   AssetCondition,
   AssetStatus,
-  BudgetTransaction,
- TransactionType,
   ItemType,
   MovementType,
   PurchaseOrderStatus,
   RequestStatus,
+  TransactionType,
 } from "../generated/prisma/client.js";
-// ...existing code...
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../lib/errors.js";
 import { applyConsumableMovement } from "./stock.service.js";
+import { checkCollegeBudget } from "./workflow.service.js";
 
-/**
-- Pure helper to validate goods receipt quantities & compute PO totals.
-- Tested directly by Vitest.
- */
 export function validateReceiveLineQuantity(params: {
   quantityOrdered: number;
   quantityAlreadyReceived: number;
@@ -30,21 +24,25 @@ export function validateReceiveLineQuantity(params: {
     throw new AppError(400, "Received and damaged quantities cannot be negative.");
   }
   if (params.quantityGoodNow + params.quantityDamagedNow > remaining) {
-    throw new AppError(
-      400,
-      `Cannot receive more than remaining ordered quantity (${remaining}).`
-    );
+    throw new AppError(400, `Cannot receive more than remaining ordered quantity (${remaining}).`);
   }
   return remaining - params.quantityGoodNow;
+}
+
+export function assertCanPlaceOrderWithSupplier(status: PurchaseOrderStatus) {
+  if (status !== PurchaseOrderStatus.FUNDS_TRANSFERRED) {
+    throw new AppError(
+      409,
+      "Finance must transfer funds before Procurement can place this order with the supplier."
+    );
+  }
 }
 
 export async function getProcurementShortages() {
   const lines = await prisma.requestLine.findMany({
     where: {
       request: {
-        status: {
-          in: [RequestStatus.AWAITING_PROCUREMENT, RequestStatus.PARTIALLY_ISSUED],
-        },
+        status: { in: [RequestStatus.AWAITING_PROCUREMENT, RequestStatus.PARTIALLY_ISSUED] },
       },
     },
     include: {
@@ -57,7 +55,7 @@ export async function getProcurementShortages() {
           requestNumber: true,
           status: true,
           submittedAt: true,
-          college: { select: { code: true } },
+          college: { select: { id: true, code: true } },
           department: { select: { name: true } },
         },
       },
@@ -72,10 +70,7 @@ export async function getProcurementShortages() {
         ...l,
         estimatedUnitCost: Number(l.estimatedUnitCost),
         shortageRemaining,
-        item: {
-          ...l.item,
-          estimatedUnitCost: Number(l.item.estimatedUnitCost),
-        },
+        item: { ...l.item, estimatedUnitCost: Number(l.item.estimatedUnitCost) },
       };
     })
     .filter((l) => l.shortageRemaining > 0);
@@ -86,7 +81,7 @@ export async function createPurchaseOrder(params: {
   createdById: string;
   expectedDate?: string;
   notes?: string;
-  submitImmediately?: boolean;
+  submitForFinance?: boolean;
   lines: Array<{
     itemId: string;
     requestLineId?: string;
@@ -116,10 +111,7 @@ export async function createPurchaseOrder(params: {
         const remainingToOrder =
           reqLine.quantityRequested - reqLine.quantityIssued - reqLine.quantityProcured;
         if (line.quantityOrdered > remainingToOrder) {
-          throw new AppError(
-            409,
-            `Only ${remainingToOrder} unit(s) remain un-ordered for ${item.name}.`
-          );
+          throw new AppError(409, `Only ${remainingToOrder} unit(s) remain un-ordered for ${item.name}.`);
         }
         await tx.requestLine.update({
           where: { id: reqLine.id },
@@ -133,14 +125,15 @@ export async function createPurchaseOrder(params: {
     const count = await tx.purchaseOrder.count();
     const poNumber = `PO-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`;
 
-    const po = await tx.purchaseOrder.create({
+    return tx.purchaseOrder.create({
       data: {
         poNumber,
         supplierId: supplier.id,
         createdById: params.createdById,
-        status: params.submitImmediately
-          ? PurchaseOrderStatus.ORDERED
-          : PurchaseOrderStatus.DRAFT,
+        status:
+          params.submitForFinance !== false
+            ? PurchaseOrderStatus.PENDING_FINANCE
+            : PurchaseOrderStatus.DRAFT,
         totalCost: totalCost.toFixed(2),
         expectedDate: params.expectedDate ? new Date(params.expectedDate) : null,
         notes: params.notes || null,
@@ -155,57 +148,137 @@ export async function createPurchaseOrder(params: {
       },
       include: { lines: true, supplier: true },
     });
+  });
+}
 
-    // Record supplier PO_PAYMENT budget transaction when submitted immediately as ORDERED
-    if (params.submitImmediately) {
-      const transactionCount = await tx.budgetTransaction.count();
-      const transactionNumber = `BT-${new Date().getFullYear()}-${String(transactionCount + 1).padStart(4, "0")}`;
+export async function transferFundsByFinance(params: {
+  poId: string;
+  financeUserId: string;
+  collegeId?: string | null;
+  note?: string;
+}) {
+  return prisma.$transaction(async (tx) => {
+    const po = await tx.purchaseOrder.findUnique({
+      where: { id: params.poId },
+      include: {
+        supplier: true,
+        lines: { include: { requestLine: { include: { request: true } } } },
+      },
+    });
+    if (!po) throw new AppError(404, "Purchase Order not found.");
+    if (po.status !== PurchaseOrderStatus.PENDING_FINANCE && po.status !== PurchaseOrderStatus.DRAFT) {
+      throw new AppError(409, `PO status ${po.status} is not awaiting Finance transfer.`);
+    }
 
-      await tx.budgetTransaction.create({
-        data: {
-          transactionNumber,
-          type: TransactionType.PO_PAYMENT,
-          amount: totalCost.toFixed(2),
-          description: `Payment for purchase order ${po.poNumber}`,
-          supplierId: supplier.id,
-          purchaseOrderId: po.id,
-          createdById: params.createdById,
-        },
+    const inferredCollegeId =
+      params.collegeId ||
+      po.lines.find((l) => l.requestLine?.request.collegeId)?.requestLine?.request.collegeId ||
+      null;
+
+    const poAmount = Number(po.totalCost);
+
+    if (inferredCollegeId) {
+      const college = await tx.college.findUniqueOrThrow({ where: { id: inferredCollegeId } });
+      const budgetCheck = checkCollegeBudget({
+        allocatedBudget: Number(college.allocatedBudget),
+        spentBudget: Number(college.spentBudget),
+        requestCost: poAmount,
+      });
+      if (budgetCheck.exceedsBudget) {
+        throw new AppError(
+          409,
+          `Insufficient budget in ${college.code}. Remaining: ${budgetCheck.remainingBudget.toLocaleString()} ETB, PO requires: ${poAmount.toLocaleString()} ETB.`
+        );
+      }
+
+      await tx.college.update({
+        where: { id: college.id },
+        data: { spentBudget: { increment: poAmount.toFixed(2) } },
       });
     }
 
-    return po;
+    const txnCount = await tx.budgetTransaction.count();
+    const txnNum = `TXN-${new Date().getFullYear()}-${String(txnCount + 1).padStart(4, "0")}`;
+    const transferRef = `FIN-TRF-${new Date().getFullYear()}-${String(txnCount + 1).padStart(4, "0")}`;
+
+    await tx.budgetTransaction.create({
+      data: {
+        transactionNumber: txnNum,
+        type: TransactionType.PO_PAYMENT,
+        amount: poAmount.toFixed(2),
+        description: `Demo Bank Transfer ${transferRef} for ${po.poNumber} -> ${po.supplier.name}`,
+        collegeId: inferredCollegeId,
+        supplierId: po.supplierId,
+        purchaseOrderId: po.id,
+        createdById: params.financeUserId,
+      },
+    });
+
+    const updatedPo = await tx.purchaseOrder.update({
+      where: { id: po.id },
+      data: {
+        status: PurchaseOrderStatus.FUNDS_TRANSFERRED,
+        financeTransferRef: transferRef,
+        financeTransferredAt: new Date(),
+        financeTransferredById: params.financeUserId,
+        messages: {
+          create: {
+            senderId: params.financeUserId,
+            message: `Finance transferred ${poAmount.toLocaleString()} ETB (Demo Ref: ${transferRef}). ${params.note || "Procurement may now place order with supplier."}`,
+          },
+        },
+      },
+    });
+
+    return { order: updatedPo, transferRef };
   });
 }
 
-export async function markPurchaseOrderOrdered(poId: string) {
+export async function markPurchaseOrderOrdered(poId: string, actorId: string) {
   const po = await prisma.purchaseOrder.findUnique({ where: { id: poId } });
   if (!po) throw new AppError(404, "Purchase Order not found.");
-  if (po.status !== PurchaseOrderStatus.DRAFT) {
-    throw new AppError(409, "Only DRAFT purchase orders can be marked ORDERED.");
-  }
+  assertCanPlaceOrderWithSupplier(po.status);
 
   return prisma.purchaseOrder.update({
     where: { id: poId },
-    data: { status: PurchaseOrderStatus.ORDERED },
+    data: {
+      status: PurchaseOrderStatus.ORDERED,
+      messages: {
+        create: {
+          senderId: actorId,
+          message: `Order ${po.poNumber} formally placed with supplier (Ref: ${po.financeTransferRef}).`,
+        },
+      },
+    },
   });
 }
 
-export async function cancelPurchaseOrder(poId: string) {
+export async function cancelOrRejectPurchaseOrder(params: {
+  poId: string;
+  actorId: string;
+  isSupplierRejection?: boolean;
+  reason?: string;
+}) {
   return prisma.$transaction(async (tx) => {
     const po = await tx.purchaseOrder.findUnique({
-      where: { id: poId },
-      include: { lines: true },
+      where: { id: params.poId },
+      include: {
+        lines: { include: { requestLine: { include: { request: true } } } },
+        budgetTransactions: true,
+      },
     });
     if (!po) throw new AppError(404, "Purchase Order not found.");
-    if (
-      po.status !== PurchaseOrderStatus.DRAFT &&
-      po.status !== PurchaseOrderStatus.ORDERED
-    ) {
-      throw new AppError(409, "Cannot cancel a Purchase Order that already received goods.");
+
+    const allowed: PurchaseOrderStatus[] = [
+      PurchaseOrderStatus.DRAFT,
+      PurchaseOrderStatus.PENDING_FINANCE,
+      PurchaseOrderStatus.FUNDS_TRANSFERRED,
+      PurchaseOrderStatus.ORDERED,
+    ];
+    if (!allowed.includes(po.status)) {
+      throw new AppError(409, "Cannot cancel/reject a PO that already received deliveries.");
     }
 
-    // Release procured quantities back to shortage queue
     for (const line of po.lines) {
       if (line.requestLineId) {
         await tx.requestLine.update({
@@ -215,9 +288,51 @@ export async function cancelPurchaseOrder(poId: string) {
       }
     }
 
+    for (const txn of po.budgetTransactions) {
+      if (txn.type === TransactionType.PO_PAYMENT && txn.collegeId) {
+        await tx.college.update({
+          where: { id: txn.collegeId },
+          data: { spentBudget: { decrement: Number(txn.amount).toFixed(2) } },
+        });
+        const cnt = await tx.budgetTransaction.count();
+        await tx.budgetTransaction.create({
+          data: {
+            transactionNumber: `TXN-${new Date().getFullYear()}-${String(cnt + 1).padStart(4, "0")}`,
+            type: TransactionType.REFUND,
+            amount: txn.amount,
+            description: `Refund for ${params.isSupplierRejection ? "supplier-rejected" : "cancelled"} ${po.poNumber}`,
+            collegeId: txn.collegeId,
+            supplierId: txn.supplierId,
+            purchaseOrderId: po.id,
+            createdById: params.actorId,
+          },
+        });
+      }
+    }
+
     return tx.purchaseOrder.update({
-      where: { id: poId },
-      data: { status: PurchaseOrderStatus.CANCELLED },
+      where: { id: po.id },
+      data: {
+        status: params.isSupplierRejection
+          ? PurchaseOrderStatus.SUPPLIER_REJECTED
+          : PurchaseOrderStatus.CANCELLED,
+        ...(params.isSupplierRejection
+          ? {
+              supplierRejectedAt: new Date(),
+              supplierRejectionReason: params.reason || "Rejected by supplier",
+            }
+          : {}),
+        messages: params.reason
+          ? {
+              create: {
+                senderId: params.actorId,
+                message: params.isSupplierRejection
+                  ? `SUPPLIER REJECTED ORDER: ${params.reason}`
+                  : `Order cancelled: ${params.reason}`,
+              },
+            }
+          : undefined,
+      },
     });
   });
 }
@@ -351,17 +466,15 @@ export async function receivePurchaseOrderGoods(params: {
           (poLine.requestLine.request.status === RequestStatus.AWAITING_PROCUREMENT ||
             poLine.requestLine.request.status === RequestStatus.PARTIALLY_ISSUED)
         ) {
-          // Track whether the requester opted into availability reminders
           requestsToWakeUp.set(
             poLine.requestLine.request.id,
-            Boolean(poLine.requestLine.request.remindWhenAvailable)
+            poLine.requestLine.request.remindWhenAvailable
           );
         }
       }
     }
 
-    // Wake up linked staff requests and trigger availability reminder when requested
-    for (const [reqId, shouldRemind] of requestsToWakeUp) {
+    for (const [reqId, shouldRemind] of requestsToWakeUp.entries()) {
       await tx.request.update({
         where: { id: reqId },
         data: {
@@ -379,7 +492,6 @@ export async function receivePurchaseOrderGoods(params: {
       });
     }
 
-    // Re-evaluate overall PO status
     const refreshedLines = await tx.purchaseOrderLine.findMany({
       where: { purchaseOrderId: po.id },
     });

@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { validateReceiveLineQuantity } from "./procurement.service.js";
+import { PurchaseOrderStatus } from "../generated/prisma/client.js";
+import {
+  assertCanPlaceOrderWithSupplier,
+  validateReceiveLineQuantity,
+} from "./procurement.service.js";
 
-describe("Goods Receipt Quantity Guard", () => {
+describe("Procurement & Finance Gate Rules", () => {
   it("accepts partial deliveries within ordered quantity", () => {
     const remaining = validateReceiveLineQuantity({
       quantityOrdered: 10,
@@ -21,5 +25,14 @@ describe("Goods Receipt Quantity Guard", () => {
         quantityDamagedNow: 0,
       })
     ).toThrow(/Cannot receive more than remaining/);
+  });
+
+  it("blocks placing a PO with supplier before Finance transfers funds", () => {
+    expect(() =>
+      assertCanPlaceOrderWithSupplier(PurchaseOrderStatus.PENDING_FINANCE)
+    ).toThrow(/Finance must transfer funds/);
+    expect(() =>
+      assertCanPlaceOrderWithSupplier(PurchaseOrderStatus.FUNDS_TRANSFERRED)
+    ).not.toThrow();
   });
 });

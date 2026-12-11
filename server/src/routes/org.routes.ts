@@ -6,8 +6,37 @@ import { AppError } from "../lib/errors.js";
 import { recordAudit } from "../lib/audit.js";
 import { requireAuth, requireRoles } from "../middleware/auth.middleware.js";
 import { removeStoredImageIfLocal } from "../services/upload.service.js";
+
 const router = Router();
 router.use(requireAuth);
+
+router.use((req, _res, next) => {
+  if (req.user!.role === Role.SUPPLIER) {
+    return next(new AppError(403, "Suppliers cannot access university organization directories."));
+  }
+  next();
+});
+
+router.get("/colleges", async (_req, res, next) => {
+  try {
+    const colleges = await prisma.college.findMany({
+      orderBy: { code: "asc" },
+      include: {
+        departments: { orderBy: { name: "asc" } },
+      },
+    });
+    res.json({
+      colleges: colleges.map((c) => ({
+        ...c,
+        allocatedBudget: Number(c.allocatedBudget),
+        spentBudget: Number(c.spentBudget),
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.patch("/branding", requireRoles(Role.ADMIN), async (req, res, next) => {
   try {
     const { universityName, logoUrl } = z
@@ -48,40 +77,19 @@ router.patch("/branding", requireRoles(Role.ADMIN), async (req, res, next) => {
     next(err);
   }
 });
-router.use((req, _res, next) => {
-  if (req.user!.role === Role.SUPPLIER) {
-    return next(new AppError(403, "Suppliers cannot access university organization directories."));
-  }
-  next();
-});
-
-router.get("/colleges", async (_req, res, next) => {
-  try {
-    const colleges = await prisma.college.findMany({
-      orderBy: { code: "asc" },
-      include: {
-        departments: { orderBy: { name: "asc" } },
-      },
-    });
-    res.json({ colleges });
-  } catch (err) {
-    next(err);
-  }
-});
-
-const updateCollegeSchema = z.object({
-  code: z.string().trim().min(2).max(12).optional(),
-  name: z.string().trim().min(2).max(120).optional(),
-});
 
 router.patch("/colleges/:id", requireRoles(Role.ADMIN), async (req, res, next) => {
   try {
-    const data = updateCollegeSchema.parse(req.body);
+    const data = z
+      .object({
+        code: z.string().trim().min(2).max(12).optional(),
+        name: z.string().trim().min(2).max(120).optional(),
+      })
+      .parse(req.body);
     const updated = await prisma.college.update({
       where: { id: String(req.params.id) },
       data,
     });
-
     await recordAudit({
       actorId: req.user!.id,
       action: "COLLEGE_UPDATED",
@@ -89,32 +97,90 @@ router.patch("/colleges/:id", requireRoles(Role.ADMIN), async (req, res, next) =
       entityId: updated.id,
       details: data,
     });
-
     res.json({ college: updated });
   } catch (err) {
     next(err);
   }
 });
 
-const createDeptSchema = z.object({
-  collegeId: z.string().min(1),
-  code: z.string().trim().min(2).max(12).transform((v) => v.toUpperCase()),
-  name: z.string().trim().min(2).max(120),
+router.post(
+  "/colleges/:id/budget",
+  requireRoles(Role.ADMIN, Role.FINANCE, Role.UNIVERSITY_APPROVER),
+  async (req, res, next) => {
+    try {
+      const collegeId = String(req.params.id);
+      const { amount, description } = z
+        .object({
+          amount: z.coerce.number().positive("Allocation must be positive"),
+          description: z.string().trim().min(3).max(200),
+        })
+        .parse(req.body);
+
+      const updated = await prisma.$transaction(async (tx) => {
+        const col = await tx.college.update({
+          where: { id: collegeId },
+          data: { allocatedBudget: { increment: amount.toFixed(2) } },
+        });
+        const count = await tx.budgetTransaction.count();
+        await tx.budgetTransaction.create({
+          data: {
+            transactionNumber: `TXN-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`,
+            type: "ALLOCATION",
+            amount: amount.toFixed(2),
+            description,
+            collegeId: col.id,
+            createdById: req.user!.id,
+          },
+        });
+        return col;
+      });
+
+      res.json({ college: updated });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.get("/budget-transactions", async (req, res, next) => {
+  try {
+    const user = req.user!;
+    const where: Record<string, unknown> = {};
+    if (user.role === Role.COLLEGE_APPROVER && user.collegeId) {
+      where.collegeId = user.collegeId;
+    } else if (user.role === Role.DEPT_HEAD || user.role === Role.STAFF) {
+      return res.json({ transactions: [] });
+    }
+
+    const txns = await prisma.budgetTransaction.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+      take: 100,
+      include: {
+        college: { select: { code: true, name: true } },
+        supplier: { select: { name: true } },
+        request: { select: { requestNumber: true } },
+        purchaseOrder: { select: { poNumber: true } },
+      },
+    });
+    res.json({
+      transactions: txns.map((t) => ({ ...t, amount: Number(t.amount) })),
+    });
+  } catch (err) {
+    next(err);
+  }
 });
 
 router.post("/departments", requireRoles(Role.ADMIN), async (req, res, next) => {
   try {
-    const data = createDeptSchema.parse(req.body);
+    const data = z
+      .object({
+        collegeId: z.string().min(1),
+        code: z.string().trim().min(2).max(12).transform((v) => v.toUpperCase()),
+        name: z.string().trim().min(2).max(120),
+      })
+      .parse(req.body);
     const created = await prisma.department.create({ data });
-
-    await recordAudit({
-      actorId: req.user!.id,
-      action: "DEPARTMENT_CREATED",
-      entityType: "Department",
-      entityId: created.id,
-      details: data,
-    });
-
     res.status(201).json({ department: created });
   } catch (err) {
     next(err);
@@ -129,20 +195,10 @@ router.patch("/departments/:id", requireRoles(Role.ADMIN), async (req, res, next
         name: z.string().trim().min(2).max(120).optional(),
       })
       .parse(req.body);
-
     const updated = await prisma.department.update({
       where: { id: String(req.params.id) },
       data,
     });
-
-    await recordAudit({
-      actorId: req.user!.id,
-      action: "DEPARTMENT_UPDATED",
-      entityType: "Department",
-      entityId: updated.id,
-      details: data,
-    });
-
     res.json({ department: updated });
   } catch (err) {
     next(err);
@@ -162,6 +218,7 @@ router.get(
           username: true,
           fullName: true,
           role: true,
+          avatarUrl: true,
           college: { select: { code: true } },
           department: { select: { name: true } },
         },
@@ -172,66 +229,5 @@ router.get(
     }
   }
 );
-router.post("/colleges/:id/budget", requireRoles(Role.ADMIN, Role.UNIVERSITY_APPROVER), async (req, res, next) => {
-  try {
-    const collegeId = String(req.params.id);
-    const { amount, description } = z
-      .object({
-        amount: z.coerce.number().positive("Allocation must be positive"),
-        description: z.string().trim().min(3).max(200),
-      })
-      .parse(req.body);
-
-    const updated = await prisma.$transaction(async (tx) => {
-      const col = await tx.college.update({
-        where: { id: collegeId },
-        data: { allocatedBudget: { increment: amount.toFixed(2) } },
-      });
-      const count = await tx.budgetTransaction.count();
-      await tx.budgetTransaction.create({
-        data: {
-          transactionNumber: `TXN-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`,
-          type: "ALLOCATION",
-          amount: amount.toFixed(2),
-          description,
-          collegeId: col.id,
-          createdById: req.user!.id,
-        },
-      });
-      return col;
-    });
-
-    res.json({ college: updated });
-  } catch (err) {
-    next(err);
-  }
-});
-
-router.get("/budget-transactions", async (req, res, next) => {
-  try {
-    const user = req.user!;
-    const where: Record<string, unknown> = {};
-    if (user.role === Role.COLLEGE_APPROVER && user.collegeId) where.collegeId = user.collegeId;
-    if (user.role === Role.DEPT_HEAD || user.role === Role.STAFF) {
-      return res.json({ transactions: [] });
-    }
-    const txns = await prisma.budgetTransaction.findMany({
-      where,
-      orderBy: { createdAt: "desc" },
-      take: 100,
-      include: {
-        college: { select: { code: true, name: true } },
-        supplier: { select: { name: true } },
-        request: { select: { requestNumber: true } },
-        purchaseOrder: { select: { poNumber: true } },
-      },
-    });
-    res.json({
-      transactions: txns.map((t) => ({ ...t, amount: Number(t.amount) })),
-    });
-  } catch (err) {
-    next(err);
-  }
-});
 
 export default router;

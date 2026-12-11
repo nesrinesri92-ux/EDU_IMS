@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Truck, CheckCircle2, MessageSquare, Send } from "lucide-react";
+import { Truck, CheckCircle2, MessageSquare, Send, XCircle, PackageCheck } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import StatusBadge from "../components/StatusBadge";
 
@@ -31,9 +31,15 @@ interface SupplierPo {
   status: string;
   totalCost: number;
   expectedDate: string | null;
+  financeTransferRef?: string | null;
+  financeTransferredAt?: string | null;
   supplierAcknowledgedAt: string | null;
   supplierExpectedDelivery: string | null;
   supplierDispatchNote: string | null;
+  supplierDispatchedAt?: string | null;
+  deliveryDriverName?: string | null;
+  deliveryDriverPhone?: string | null;
+  deliveryVehiclePlate?: string | null;
   createdAt: string;
   supplier?: SupplierInfo | null;
   lines: Array<{
@@ -57,8 +63,7 @@ export default function SupplierPortalPage() {
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
-  // Collapsible Order Messages state per Purchase Order
-  const [openMessagePoId, setOpenMessagePoId] = useState<string | null>(null);
+  // Order Messages state per Purchase Order
   const [messagesByPo, setMessagesByPo] = useState<Record<string, OrderMessageEntry[]>>({});
   const [draftMessageByPo, setDraftMessageByPo] = useState<Record<string, string>>({});
   const [loadingMessagesPoId, setLoadingMessagesPoId] = useState<string | null>(null);
@@ -67,6 +72,13 @@ export default function SupplierPortalPage() {
     try {
       const res = await apiFetch<{ orders: SupplierPo[] }>("/api/suppliers/portal/orders");
       setOrders(res.orders);
+      for (const po of res.orders) {
+        apiFetch<{ messages: OrderMessageEntry[] }>(`/api/suppliers/orders/${po.id}/messages`)
+          .then((mRes) => {
+            setMessagesByPo((prev) => ({ ...prev, [po.id]: mRes.messages }));
+          })
+          .catch(() => {});
+      }
     } catch (error) {
       setErr(error instanceof Error ? error.message : "Failed to load orders");
     }
@@ -97,13 +109,60 @@ export default function SupplierPortalPage() {
     }
   };
 
-  // Toggle and load Order Messages for a Purchase Order
-  const toggleOrderMessages = async (poId: string) => {
-    if (openMessagePoId === poId) {
-      setOpenMessagePoId(null);
+  // Reject a Purchase Order with a mandatory reason
+  const rejectOrder = async (po: SupplierPo) => {
+    const reason = window.prompt(`Reason for rejecting ${po.poNumber} (required):`);
+    if (!reason || reason.trim().length < 3) {
+      if (reason !== null) {
+        setErr("Please enter a rejection reason of at least 3 characters.");
+      }
       return;
     }
-    setOpenMessagePoId(poId);
+
+    setErr(null);
+    setMsg(null);
+    try {
+      await apiFetch(`/api/suppliers/portal/orders/${po.id}/reject`, {
+        method: "POST",
+        body: JSON.stringify({ reason: reason.trim() }),
+      });
+      setMsg(`Rejected purchase order ${po.poNumber}.`);
+      await load();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Failed to reject order");
+    }
+  };
+
+  // Dispatch / Deliver goods with driver & vehicle details
+  const dispatchOrder = async (po: SupplierPo) => {
+    const driverName = window.prompt("Driver Name:", po.deliveryDriverName ?? "");
+    if (!driverName) return;
+    const driverPhone = window.prompt("Driver Phone:", po.deliveryDriverPhone ?? "");
+    if (!driverPhone) return;
+    const vehiclePlate = window.prompt("Vehicle Plate:", po.deliveryVehiclePlate ?? "");
+    if (!vehiclePlate) return;
+    const note = window.prompt("Dispatch Note (optional):", po.supplierDispatchNote ?? "") ?? "";
+
+    setErr(null);
+    setMsg(null);
+    try {
+      await apiFetch(`/api/suppliers/portal/orders/${po.id}/dispatch`, {
+        method: "POST",
+        body: JSON.stringify({
+          driverName: driverName.trim(),
+          driverPhone: driverPhone.trim(),
+          vehiclePlate: vehiclePlate.trim(),
+          note: note.trim() || undefined,
+        }),
+      });
+      setMsg(`Dispatched delivery for ${po.poNumber}.`);
+      await load();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Failed to dispatch order");
+    }
+  };
+
+  const refreshOrderMessages = async (poId: string) => {
     setLoadingMessagesPoId(poId);
     try {
       const res = await apiFetch<{ messages: OrderMessageEntry[] }>(
@@ -159,13 +218,41 @@ export default function SupplierPortalPage() {
         <div style={{ display: "grid", gap: 14 }}>
           {orders.map((po) => {
             const locationText = [po.supplier?.cityRegion, po.supplier?.address].filter(Boolean).join(" — ");
-            const isMessagesOpen = openMessagePoId === po.id;
             const poMessages = messagesByPo[po.id] ?? [];
 
             return (
               <div key={po.id} style={{ border: "1px solid #e2e8f0", borderRadius: 10, padding: 16, background: "#f8fafc" }}>
+                {/* Finance Demo Transaction Receipt at top of PO card */}
+                {(po.financeTransferRef || po.financeTransferredAt) && (
+                  <div
+                    style={{
+                      background: "#ecfdf5",
+                      border: "1px solid #a7f3d0",
+                      color: "#065f46",
+                      borderRadius: 8,
+                      padding: "8px 12px",
+                      fontSize: 12,
+                      marginBottom: 10,
+                      display: "flex",
+                      justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      gap: 8,
+                    }}
+                  >
+                    <span>
+                      <strong>Finance Transfer Receipt:</strong>{" "}
+                      <code>{po.financeTransferRef ?? "CONFIRMED"}</code>
+                    </span>
+                    <span>
+                      {po.financeTransferredAt
+                        ? `Transferred: ${new Date(po.financeTransferredAt).toLocaleString()}`
+                        : ""}
+                    </span>
+                  </div>
+                )}
+
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                     <strong style={{ fontSize: 16 }}>{po.poNumber}</strong>
                     <StatusBadge status={po.status} />
                     {po.supplierAcknowledgedAt && (
@@ -173,11 +260,15 @@ export default function SupplierPortalPage() {
                         <CheckCircle2 size={14} /> Confirmed (ETA: {po.supplierExpectedDelivery ? new Date(po.supplierExpectedDelivery).toLocaleDateString() : "-"})
                       </span>
                     )}
+                    {po.supplierDispatchedAt && (
+                      <span style={{ fontSize: 12, color: "#1d4ed8", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                        <PackageCheck size={14} /> Dispatched ({new Date(po.supplierDispatchedAt).toLocaleDateString()})
+                      </span>
+                    )}
                   </div>
                   <div style={{ fontWeight: 700 }}>{po.totalCost.toLocaleString()} ETB</div>
                 </div>
 
-                {/* Display external supplier cityRegion and address when available */}
                 {(locationText || po.supplier?.isExternal !== undefined) && (
                   <div style={{ fontSize: 12, color: "#475569", marginTop: 6 }}>
                     {po.supplier?.isExternal !== false && <strong>External Supplier</strong>}
@@ -186,9 +277,15 @@ export default function SupplierPortalPage() {
                   </div>
                 )}
 
+                {(po.deliveryDriverName || po.deliveryVehiclePlate) && (
+                  <div style={{ fontSize: 12, color: "#334155", marginTop: 6 }}>
+                    Driver: <strong>{po.deliveryDriverName ?? "-"}</strong> ({po.deliveryDriverPhone ?? "-"}) • Plate: <code>{po.deliveryVehiclePlate ?? "-"}</code>
+                  </div>
+                )}
+
                 {po.supplierDispatchNote && (
                   <div style={{ fontSize: 12, color: "#475569", marginTop: 6 }}>
-                    Your Dispatch Note: "{po.supplierDispatchNote}"
+                    Dispatch / Status Note: "{po.supplierDispatchNote}"
                   </div>
                 )}
 
@@ -215,71 +312,85 @@ export default function SupplierPortalPage() {
                   </tbody>
                 </table>
 
-                <div style={{ marginTop: 12, display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  {["ORDERED", "PARTIALLY_RECEIVED"].includes(po.status) && (
+                {["ORDERED", "PARTIALLY_RECEIVED"].includes(po.status) && (
+                  <div style={{ marginTop: 12, display: "flex", gap: 8, flexWrap: "wrap" }}>
                     <button
+                      type="button"
                       onClick={() => acknowledge(po)}
                       style={{ background: "#1d4ed8", color: "#fff", border: "none" }}
                     >
                       {po.supplierAcknowledgedAt ? "Update Delivery ETA" : "Acknowledge & Set Delivery Date"}
                     </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => toggleOrderMessages(po.id)}
-                    style={{ display: "inline-flex", alignItems: "center", gap: 5 }}
-                  >
-                    <MessageSquare size={14} /> Order Messages {isMessagesOpen ? "▲" : "▼"}
-                  </button>
-                </div>
-
-                {/* Collapsible Order Messages Panel */}
-                {isMessagesOpen && (
-                  <div style={{ marginTop: 12, background: "#fff", border: "1px solid #cbd5e1", borderRadius: 8, padding: 12 }}>
-                    <div style={{ fontSize: 12, fontWeight: 600, color: "#334155", marginBottom: 8 }}>
-                      Order Messages ({po.poNumber})
-                    </div>
-
-                    {loadingMessagesPoId === po.id ? (
-                      <div style={{ fontSize: 12, color: "#64748b" }}>Loading messages...</div>
-                    ) : poMessages.length === 0 ? (
-                      <div style={{ fontSize: 12, color: "#64748b", marginBottom: 8 }}>
-                        No messages yet. Send a message to University or College staff.
-                      </div>
-                    ) : (
-                      <div style={{ display: "grid", gap: 6, maxHeight: 200, overflowY: "auto", marginBottom: 8 }}>
-                        {poMessages.map((m) => (
-                          <div key={m.id} style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 6, padding: "6px 10px", fontSize: 12 }}>
-                            <div style={{ display: "flex", justifyContent: "space-between", color: "#475569", marginBottom: 2 }}>
-                              <span>
-                                <strong>{m.sender.fullName}</strong> <code>({m.sender.role})</code>
-                              </span>
-                              <span>{new Date(m.createdAt).toLocaleString()}</span>
-                            </div>
-                            <div>{m.message}</div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    <form onSubmit={(e) => sendOrderMessage(e, po.id)} style={{ display: "flex", gap: 6 }}>
-                      <input
-                        placeholder="Reply to University / College staff..."
-                        value={draftMessageByPo[po.id] ?? ""}
-                        onChange={(e) => setDraftMessageByPo((prev) => ({ ...prev, [po.id]: e.target.value }))}
-                        maxLength={500}
-                        style={{ flex: 1, padding: 6, fontSize: 12 }}
-                      />
-                      <button
-                        type="submit"
-                        style={{ background: "#1d4ed8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12 }}
-                      >
-                        <Send size={13} /> Send
-                      </button>
-                    </form>
+                    <button
+                      type="button"
+                      onClick={() => dispatchOrder(po)}
+                      style={{ background: "#0f766e", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 4 }}
+                    >
+                      <Truck size={14} /> Dispatch / Deliver Goods
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => rejectOrder(po)}
+                      style={{ background: "#b91c1c", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 4 }}
+                    >
+                      <XCircle size={14} /> Reject Order
+                    </button>
                   </div>
                 )}
+
+                {/* Order Messages chat box directly inside each PO card */}
+                <div style={{ marginTop: 14, background: "#fff", border: "1px solid #cbd5e1", borderRadius: 8, padding: 12 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: "#334155", display: "inline-flex", alignItems: "center", gap: 5 }}>
+                      <MessageSquare size={14} /> Order Messages ({po.poNumber})
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => refreshOrderMessages(po.id)}
+                      style={{ fontSize: 11, padding: "2px 8px" }}
+                    >
+                      Refresh
+                    </button>
+                  </div>
+
+                  {loadingMessagesPoId === po.id ? (
+                    <div style={{ fontSize: 12, color: "#64748b" }}>Loading messages...</div>
+                  ) : poMessages.length === 0 ? (
+                    <div style={{ fontSize: 12, color: "#64748b", marginBottom: 8 }}>
+                      No messages yet. Message University or College staff below.
+                    </div>
+                  ) : (
+                    <div style={{ display: "grid", gap: 6, maxHeight: 200, overflowY: "auto", marginBottom: 8 }}>
+                      {poMessages.map((m) => (
+                        <div key={m.id} style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 6, padding: "6px 10px", fontSize: 12 }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", color: "#475569", marginBottom: 2 }}>
+                            <span>
+                              <strong>{m.sender.fullName}</strong> <code>({m.sender.role})</code>
+                            </span>
+                            <span>{new Date(m.createdAt).toLocaleString()}</span>
+                          </div>
+                          <div>{m.message}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <form onSubmit={(e) => sendOrderMessage(e, po.id)} style={{ display: "flex", gap: 6 }}>
+                    <input
+                      placeholder="Message University / College staff..."
+                      value={draftMessageByPo[po.id] ?? ""}
+                      onChange={(e) => setDraftMessageByPo((prev) => ({ ...prev, [po.id]: e.target.value }))}
+                      maxLength={500}
+                      style={{ flex: 1, padding: 6, fontSize: 12 }}
+                    />
+                    <button
+                      type="submit"
+                      style={{ background: "#1d4ed8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12 }}
+                    >
+                      <Send size={13} /> Send
+                    </button>
+                  </form>
+                </div>
               </div>
             );
           })}

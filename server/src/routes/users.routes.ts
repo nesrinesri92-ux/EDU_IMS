@@ -19,6 +19,7 @@ const roleEnum = z.enum([
   "UNIVERSITY_APPROVER",
   "PROCUREMENT",
   "SUPPLIER",
+  "FINANCE",
 ]);
 
 const createUserSchema = z.object({

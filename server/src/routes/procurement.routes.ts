@@ -5,17 +5,24 @@ import { prisma } from "../lib/prisma.js";
 import { recordAudit } from "../lib/audit.js";
 import { requireAuth, requireRoles } from "../middleware/auth.middleware.js";
 import {
-  cancelPurchaseOrder,
+  cancelOrRejectPurchaseOrder,
   createPurchaseOrder,
   getProcurementShortages,
   markPurchaseOrderOrdered,
   receivePurchaseOrderGoods,
+  transferFundsByFinance,
 } from "../services/procurement.service.js";
 
 const router = Router();
 router.use(
   requireAuth,
-  requireRoles(Role.ADMIN, Role.PROCUREMENT, Role.STORE_KEEPER, Role.UNIVERSITY_APPROVER)
+  requireRoles(
+    Role.ADMIN,
+    Role.PROCUREMENT,
+    Role.FINANCE,
+    Role.STORE_KEEPER,
+    Role.UNIVERSITY_APPROVER
+  )
 );
 
 router.get("/shortages", async (_req, res, next) => {
@@ -33,13 +40,16 @@ router.get("/orders", async (_req, res, next) => {
       orderBy: { createdAt: "desc" },
       take: 100,
       include: {
-        supplier: { select: { id: true, name: true, phone: true } },
+        supplier: { select: { id: true, name: true, phone: true, cityRegion: true } },
         createdBy: { select: { username: true, fullName: true } },
+        financeTransferredBy: { select: { fullName: true } },
         lines: {
           include: {
             item: { select: { id: true, sku: true, name: true, type: true, unit: true } },
             requestLine: {
-              select: { request: { select: { requestNumber: true } } },
+              select: {
+                request: { select: { requestNumber: true, collegeId: true } },
+              },
             },
           },
         },
@@ -47,6 +57,7 @@ router.get("/orders", async (_req, res, next) => {
           orderBy: { receivedAt: "desc" },
           include: { receivedBy: { select: { fullName: true } } },
         },
+        _count: { select: { messages: true } },
       },
     });
 
@@ -66,7 +77,7 @@ const createPoSchema = z.object({
   supplierId: z.string().min(1),
   expectedDate: z.string().optional(),
   notes: z.string().trim().max(300).optional(),
-  submitImmediately: z.boolean().default(true),
+  submitForFinance: z.boolean().default(true),
   lines: z
     .array(
       z.object({
@@ -102,11 +113,54 @@ router.post("/orders", requireRoles(Role.ADMIN, Role.PROCUREMENT), async (req, r
 });
 
 router.post(
+  "/orders/:id/finance-transfer",
+  requireRoles(Role.ADMIN, Role.FINANCE),
+  async (req, res, next) => {
+    try {
+      const { collegeId, note } = z
+        .object({
+          collegeId: z.string().nullable().optional(),
+          note: z.string().trim().max(300).optional(),
+        })
+        .parse(req.body ?? {});
+
+      const result = await transferFundsByFinance({
+        poId: String(req.params.id),
+        financeUserId: req.user!.id,
+        collegeId,
+        note,
+      });
+
+      await recordAudit({
+        actorId: req.user!.id,
+        action: "FINANCE_FUNDS_TRANSFERRED",
+        entityType: "PurchaseOrder",
+        entityId: result.order.id,
+        details: { poNumber: result.order.poNumber, transferRef: result.transferRef },
+      });
+
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
   "/orders/:id/mark-ordered",
   requireRoles(Role.ADMIN, Role.PROCUREMENT),
   async (req, res, next) => {
     try {
-      const order = await markPurchaseOrderOrdered(String(req.params.id));
+      const order = await markPurchaseOrderOrdered(String(req.params.id), req.user!.id);
+
+      await recordAudit({
+        actorId: req.user!.id,
+        action: "PO_PLACED_WITH_SUPPLIER",
+        entityType: "PurchaseOrder",
+        entityId: order.id,
+        details: { poNumber: order.poNumber },
+      });
+
       res.json({ order });
     } catch (err) {
       next(err);
@@ -119,7 +173,10 @@ router.post(
   requireRoles(Role.ADMIN, Role.PROCUREMENT),
   async (req, res, next) => {
     try {
-      const order = await cancelPurchaseOrder(String(req.params.id));
+      const order = await cancelOrRejectPurchaseOrder({
+        poId: String(req.params.id),
+        actorId: req.user!.id,
+      });
 
       await recordAudit({
         actorId: req.user!.id,

@@ -6,7 +6,8 @@ export type Role =
   | "COLLEGE_APPROVER"
   | "UNIVERSITY_APPROVER"
   | "PROCUREMENT"
-  | "SUPPLIER";
+  | "SUPPLIER"
+  | "FINANCE";
 
 export interface CollegeSummary {
   id: string;

@@ -17,6 +17,7 @@ enum Role {
   COLLEGE_APPROVER
   UNIVERSITY_APPROVER
   PROCUREMENT
+   FINANCE
   SUPPLIER
 }
 
@@ -83,9 +84,12 @@ enum ApprovalDecision {
 
 enum PurchaseOrderStatus {
   DRAFT
+  PENDING_FINANCE
+  FUNDS_TRANSFERRED
   ORDERED
   PARTIALLY_RECEIVED
   RECEIVED
+  SUPPLIER_REJECTED
   CANCELLED
 }
 
@@ -177,7 +181,7 @@ model User {
   goodsReceipts       GoodsReceipt[]      @relation("ReceiptActor")
   maintenanceRecords  MaintenanceRecord[] @relation("MaintenanceLogger")
   auditLogs           AuditLog[]          @relation("AuditActor")
-
+financeTransfers PurchaseOrder[] @relation("POFinanceActor")
   @@index([role])
   @@index([collegeId])
   @@index([departmentId])
@@ -402,6 +406,17 @@ model PurchaseOrder {
   @@index([supplierId])
   messages           OrderMessage[]
   budgetTransactions BudgetTransaction[]
+  financeTransferRef       String?
+  financeTransferredAt     DateTime?
+  financeTransferredById   String?
+  supplierRejectedAt       DateTime?
+  supplierRejectionReason  String?
+  supplierDispatchedAt     DateTime?
+  deliveryDriverName       String?
+  deliveryDriverPhone      String?
+  deliveryVehiclePlate     String?
+
+  financeTransferredBy     User? @relation("POFinanceActor", fields: [financeTransferredById], references: [id], onDelete: SetNull)
 }
 
 model PurchaseOrderLine {
@@ -506,6 +521,7 @@ model OrderMessage {
   senderId        String
   message         String
   createdAt       DateTime      @default(now())
+  readAt          DateTime?
 
   purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
   sender          User          @relation("MessageSender", fields: [senderId], references: [id], onDelete: Restrict)

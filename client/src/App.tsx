@@ -1,7 +1,7 @@
 import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from "react";
 import {
   LogOut, Users, Building2, ShieldAlert, UserCircle, LayoutDashboard,
-  Package, ArrowLeftRight, ClipboardList, ShoppingCart, Cpu, Bell, Clock, Truck, Wrench,
+  Package, ArrowLeftRight, ClipboardList, ShoppingCart, Cpu, Bell, Clock, Truck, Wrench, Landmark,
 } from "lucide-react";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { ToastProvider } from "./context/ToastContext";
@@ -14,6 +14,7 @@ import AssetsCenterPage from "./pages/AssetsCenterPage";
 import MaintenancePage from "./pages/MaintenancePage";
 import RequestsPage from "./pages/RequestsPage";
 import ProcurementPage from "./pages/ProcurementPage";
+import FinancePage from "./pages/FinancePage";
 import SupplierPortalPage from "./pages/SupplierPortalPage";
 import StockLedgerPage from "./pages/StockLedgerPage";
 import AdminUsersPage from "./pages/AdminUsersPage";
@@ -21,9 +22,10 @@ import AdminOrgPage from "./pages/AdminOrgPage";
 import AuditLogPage from "./pages/AuditLogPage";
 import AccountPage from "./pages/AccountPage";
 
+
 type Tab =
   | "home" | "catalogue" | "assets" | "maintenance" | "requests"
-  | "procurement" | "supplierPortal" | "ledger" | "users" | "org" | "audit" | "account";
+  | "procurement" | "finance" | "supplierPortal" | "ledger" | "users" | "org" | "audit" | "account";
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state: { error: Error | null } = { error: null };
@@ -47,6 +49,7 @@ function Workspace() {
   const [tab, setTab] = useState<Tab>("home");
   const [reqAlertCount, setReqAlertCount] = useState(0);
   const [procAlertCount, setProcAlertCount] = useState(0);
+  const [financeAlertCount, setFinanceAlertCount] = useState(0);
   const [supAlertCount, setSupAlertCount] = useState(0);
   const [universityName, setUniversityName] = useState("University Inventory");
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
@@ -69,6 +72,8 @@ function Workspace() {
     if (!user) return;
     apiFetch<{ notifications: Array<{ targetTab: string }> }>("/api/reports/dashboard")
       .then((res) => {
+        const nextFinanceAlerts = res.notifications.filter((n) => n.targetTab === "finance").length;
+        setFinanceAlertCount(nextFinanceAlerts);
         setReqAlertCount(res.notifications.filter((n) => n.targetTab === "requests").length);
         setProcAlertCount(res.notifications.filter((n) => n.targetTab === "procurement").length);
         setSupAlertCount(res.notifications.filter((n) => n.targetTab === "supplierPortal").length);
@@ -86,7 +91,8 @@ function Workspace() {
   const canSeeAssets = ["ADMIN", "STORE_KEEPER", "UNIVERSITY_APPROVER"].includes(user.role);
   const canSeeLedger = ["ADMIN", "STORE_KEEPER", "PROCUREMENT", "UNIVERSITY_APPROVER"].includes(user.role);
   const canSeeProcurement = ["ADMIN", "PROCUREMENT", "STORE_KEEPER", "UNIVERSITY_APPROVER"].includes(user.role);
-  const totalAlerts = reqAlertCount + procAlertCount + supAlertCount;
+  const canSeeFinance = ["ADMIN", "FINANCE", "UNIVERSITY_APPROVER", "COLLEGE_APPROVER"].includes(user.role);
+  const totalAlerts = reqAlertCount + procAlertCount + financeAlertCount + supAlertCount;
 
   return (
     <div style={{ display: "flex", minHeight: "100vh", fontFamily: "system-ui, sans-serif" }}>
@@ -126,6 +132,9 @@ function Workspace() {
             )}
             {canSeeProcurement && (
               <NavBtn active={tab === "procurement"} onClick={() => setTab("procurement")} icon={<ShoppingCart size={16} />} label="Procurement" badge={procAlertCount} />
+            )}
+            {canSeeFinance && (
+              <NavBtn active={tab === "finance"} onClick={() => setTab("finance")} icon={<Landmark size={16} />} label="Finance & Budgets" badge={financeAlertCount} />
             )}
             {canSeeLedger && (
               <NavBtn active={tab === "ledger"} onClick={() => setTab("ledger")} icon={<ArrowLeftRight size={16} />} label="Stock Ledger" />
@@ -168,7 +177,19 @@ function Workspace() {
               <Clock size={13} /> Auto-Lock: 15m
             </span>
             <button
-              onClick={() => setTab(supAlertCount > 0 ? "supplierPortal" : reqAlertCount > 0 ? "requests" : procAlertCount > 0 ? "procurement" : "home")}
+              onClick={() =>
+                setTab(
+                  supAlertCount > 0
+                    ? "supplierPortal"
+                    : reqAlertCount > 0
+                    ? "requests"
+                    : procAlertCount > 0
+                    ? "procurement"
+                    : financeAlertCount > 0
+                    ? "finance"
+                    : "home"
+                )
+              }
               style={{
                 display: "inline-flex", alignItems: "center", gap: 6,
                 background: totalAlerts > 0 ? "#fef3c7" : "#f8fafc",
@@ -191,6 +212,7 @@ function Workspace() {
             {tab === "maintenance" && canSeeMaintenance && <MaintenancePage />}
             {tab === "requests" && canSeeRequests && <RequestsPage />}
             {tab === "procurement" && canSeeProcurement && <ProcurementPage />}
+            {tab === "finance" && canSeeFinance && <FinancePage />}
             {tab === "ledger" && canSeeLedger && <StockLedgerPage />}
             {tab === "users" && isAdmin && <AdminUsersPage />}
             {tab === "org" && isAdmin && <AdminOrgPage onBrandingChanged={loadBranding} />}

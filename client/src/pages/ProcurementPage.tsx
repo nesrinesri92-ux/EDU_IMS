@@ -295,6 +295,18 @@ export default function ProcurementPage() {
     }
   };
 
+  const markPoOrdered = async (poId: string) => {
+    setMsg(null);
+    setErr(null);
+    try {
+      await apiFetch(`/api/procurement/orders/${poId}/mark-ordered`, { method: "POST" });
+      setMsg("Purchase order placed with supplier.");
+      await loadAll();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Failed to place order with supplier");
+    }
+  };
+
   const cancelPo = async (poId: string) => {
     if (!window.confirm("Cancel this Purchase Order and return items to shortage queue?")) return;
     setErr(null);
@@ -468,6 +480,20 @@ export default function ProcurementPage() {
                     <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                       <strong>{po.poNumber}</strong>
                       <code>{po.status}</code>
+                      {po.status === "FUNDS_TRANSFERRED" && (
+                        <span
+                          style={{
+                            background: "#dcfce7",
+                            color: "#15803d",
+                            fontSize: 12,
+                            fontWeight: 600,
+                            padding: "2px 8px",
+                            borderRadius: 999,
+                          }}
+                        >
+                          ✓ Finance Paid
+                        </span>
+                      )}
                       <span>• {po.totalCost.toLocaleString()} ETB</span>
                     </div>
                     <div style={{ fontSize: 13, marginTop: 4 }}>
@@ -493,12 +519,29 @@ export default function ProcurementPage() {
                   </div>
 
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    {canProcure && po.status === "FUNDS_TRANSFERRED" && (
+                      <button
+                        type="button"
+                        onClick={() => markPoOrdered(po.id)}
+                        style={{
+                          padding: "5px 10px",
+                          background: "#15803d",
+                          color: "#fff",
+                          border: "none",
+                          borderRadius: 6,
+                          cursor: "pointer",
+                          fontWeight: 600,
+                        }}
+                      >
+                        Place Order with Supplier
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => toggleOrderMessages(po.id)}
                       style={{ padding: "5px 10px", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 4 }}
                     >
-                      <MessageSquare size={14} /> Order Messages {isMessagesOpen ? "▲" : "▼"}
+                      <MessageSquare size={14} /> Messages {isMessagesOpen ? "▲" : "▼"}
                     </button>
                     {canReceive && ["ORDERED", "PARTIALLY_RECEIVED"].includes(po.status) && (
                       <button onClick={() => openReceiveModal(po)} style={{ padding: "5px 10px", background: "#0f766e", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 4 }}>

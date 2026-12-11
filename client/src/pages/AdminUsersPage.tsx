@@ -11,6 +11,7 @@ const ROLES: Role[] = [
   "UNIVERSITY_APPROVER",
   "PROCUREMENT",
   "SUPPLIER",
+  "FINANCE",
 ];
 
 export default function AdminUsersPage() {

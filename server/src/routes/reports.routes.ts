@@ -25,6 +25,14 @@ router.get("/dashboard", async (req, res, next) => {
   try {
     const user = req.user!;
 
+    const unreadMessages = await prisma.orderMessage.findMany({
+      where: { readAt: null },
+      include: {
+        sender: { select: { fullName: true, role: true } },
+        purchaseOrder: { select: { id: true, poNumber: true, supplierId: true } },
+      },
+    });
+
     if (user.role === Role.SUPPLIER) {
       const orders = user.supplierId
         ? await prisma.purchaseOrder.findMany({
@@ -38,7 +46,13 @@ router.get("/dashboard", async (req, res, next) => {
         (o) => !o.supplierAcknowledgedAt && o.status === PurchaseOrderStatus.ORDERED
       );
 
-      const notifications = unacknowledged.map((o) => ({
+      const notifications: Array<{
+        id: string;
+        title: string;
+        detail: string;
+        targetTab: "supplierPortal";
+        severity: "info" | "warning";
+      }> = unacknowledged.map((o) => ({
         id: `sup-po-${o.id}`,
         title: `New Purchase Order: ${o.poNumber}`,
         detail: `Total ${Number(o.totalCost).toLocaleString()} ETB — please acknowledge and confirm delivery date.`,
@@ -46,6 +60,44 @@ router.get("/dashboard", async (req, res, next) => {
         severity: "warning" as const,
       }));
 
+      for (const m of unreadMessages) {
+        if (
+          m.sender.role !== Role.SUPPLIER &&
+          user.supplierId &&
+          m.purchaseOrder.supplierId === user.supplierId
+        ) {
+          notifications.push({
+            id: `msg-${m.id}`,
+            title: `New Message on ${m.purchaseOrder.poNumber}`,
+            detail: `${m.sender.fullName}: "${m.message}"`,
+            targetTab: "supplierPortal",
+            severity: "info",
+          });
+        }
+      }
+      const unreadMsgs = user.supplierId
+        ? await prisma.orderMessage.findMany({
+            where: {
+              readAt: null,
+              purchaseOrder: { supplierId: user.supplierId },
+              sender: { role: { not: Role.SUPPLIER } },
+            },
+            include: {
+              sender: { select: { fullName: true } },
+              purchaseOrder: { select: { poNumber: true } },
+            },
+            take: 5,
+          })
+        : [];
+      for (const m of unreadMsgs) {
+        notifications.push({
+          id: `msg-${m.id}`,
+          title: `New message on ${m.purchaseOrder.poNumber}`,
+          detail: `${m.sender.fullName}: "${m.message}"`,
+          targetTab: "supplierPortal",
+          severity: "info",
+        });
+      }
       return res.json({
         role: user.role,
         notifications,
@@ -79,6 +131,7 @@ router.get("/dashboard", async (req, res, next) => {
       heldAssets,
       recentAudits,
       openMaintenanceCount,
+      unreadSupplierMessages,
     ] = await Promise.all([
       prisma.item.findMany({
         where: { isActive: true },
@@ -118,7 +171,17 @@ router.get("/dashboard", async (req, res, next) => {
       prisma.maintenanceRecord.count({
         where: { status: { in: [MaintenanceStatus.OPEN, MaintenanceStatus.IN_PROGRESS] } },
       }),
+      prisma.orderMessage.findMany({
+        where: { readAt: null, sender: { role: Role.SUPPLIER } },
+        include: {
+          sender: { select: { fullName: true } },
+          purchaseOrder: { select: { poNumber: true } },
+        },
+        take: 8,
+      }),
     ]);
+
+    void unreadSupplierMessages;
 
     const lowStockItems = items
       .filter((i) => i.currentStock <= i.reorderLevel)
@@ -146,9 +209,70 @@ router.get("/dashboard", async (req, res, next) => {
       id: string;
       title: string;
       detail: string;
-      targetTab: "requests" | "procurement" | "catalogue" | "assets" | "maintenance";
+      targetTab: "requests" | "procurement" | "catalogue" | "assets" | "maintenance" | "finance";
       severity: "info" | "warning";
     }> = [];
+
+    if (
+      user.role === Role.PROCUREMENT ||
+      user.role === Role.FINANCE ||
+      user.role === Role.ADMIN ||
+      user.role === Role.STORE_KEEPER
+    ) {
+      for (const m of unreadMessages) {
+        if (m.sender.role === Role.SUPPLIER) {
+          notifications.push({
+            id: `sup-msg-${m.id}`,
+            title: `Message from Supplier on ${m.purchaseOrder.poNumber}`,
+            detail: `${m.sender.fullName}: "${m.message}"`,
+            targetTab: "procurement",
+            severity: "info",
+          });
+        }
+      }
+    }
+
+    if (user.role === Role.FINANCE) {
+      for (const po of purchaseOrders.filter((p) => p.status === PurchaseOrderStatus.PENDING_FINANCE)) {
+        notifications.push({
+          id: `fin-po-${po.id}`,
+          title: `Finance Transfer Needed: ${po.poNumber}`,
+          detail: `${po.supplier.name} — ${Number(po.totalCost).toLocaleString()} ETB`,
+          targetTab: "finance",
+          severity: "warning",
+        });
+      }
+      for (const r of allRequests.filter((x) => x.status === RequestStatus.PAYMENT_AND_DRIVER)) {
+        notifications.push({
+          id: `fin-req-${r.id}`,
+          title: `Payment & Driver action: ${r.requestNumber}`,
+          detail: `${r.college.code} / ${r.department.name} — ${Number(r.totalEstimatedCost).toLocaleString()} ETB`,
+          targetTab: "requests",
+          severity: "warning",
+        });
+      }
+    }
+
+    if (user.role === Role.PROCUREMENT) {
+      for (const po of purchaseOrders.filter((p) => p.status === PurchaseOrderStatus.FUNDS_TRANSFERRED)) {
+        notifications.push({
+          id: `proc-ft-${po.id}`,
+          title: `Funds Transferred — Place Order with Supplier: ${po.poNumber}`,
+          detail: `${po.supplier.name} — ${Number(po.totalCost).toLocaleString()} ETB`,
+          targetTab: "procurement",
+          severity: "info",
+        });
+      }
+      for (const po of purchaseOrders.filter((p) => p.status === PurchaseOrderStatus.SUPPLIER_REJECTED)) {
+        notifications.push({
+          id: `proc-rej-${po.id}`,
+          title: `Supplier Rejected ${po.poNumber}`,
+          detail: `${po.supplier.name} rejected the purchase order.`,
+          targetTab: "procurement",
+          severity: "warning",
+        });
+      }
+    }
 
     if (user.role === Role.DEPT_HEAD && user.departmentId) {
       for (const r of scopedRequests.filter((x) => x.status === RequestStatus.PENDING_DEPT_HEAD)) {
@@ -257,6 +381,20 @@ router.get("/dashboard", async (req, res, next) => {
         id: `conf-${r.id}`,
         title: `Confirm physical receipt for ${r.requestNumber}`,
         detail: "Central Store issued your items. Please confirm receipt.",
+        targetTab: "requests",
+        severity: "info",
+      });
+    }
+    for (const r of scopedRequests.filter(
+      (x) =>
+        x.requesterId === user.id &&
+        x.status === RequestStatus.READY_FOR_ISSUE &&
+        Boolean(x.reminderNotifiedAt)
+    )) {
+      notifications.push({
+        id: `rem-${r.id}`,
+        title: `Material Available Reminder: ${r.requestNumber}`,
+        detail: `Requested items are now available and ready for issue.`,
         targetTab: "requests",
         severity: "info",
       });
