@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Truck, Plus, CheckCircle2, MessageSquare, Send } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
+import { useToast } from "../context/ToastContext";
 import type { ItemRecord } from "../types";
 
 interface Supplier {
@@ -42,6 +43,7 @@ interface PoLine {
 }
 
 interface PurchaseOrder {
+  [x: string]: any;
   id: string;
   poNumber: string;
   status: string;
@@ -83,6 +85,7 @@ interface DraftPoLine {
 
 export default function ProcurementPage() {
   const { user } = useAuth();
+  const toast = useToast();
   const canProcure = user?.role === "ADMIN" || user?.role === "PROCUREMENT";
   const canReceive = user?.role === "ADMIN" || user?.role === "STORE_KEEPER";
 
@@ -362,7 +365,24 @@ export default function ProcurementPage() {
       setErr(error instanceof Error ? error.message : "Failed to send message");
     }
   };
-
+  
+const verifySupplierPayment = async (po: PurchaseOrder, paidConfirmed: boolean) => {
+  const note = paidConfirmed
+    ? window.prompt(`Confirm payment received by ${po.supplier.name} and instruct delivery:`, "Payment confirmed; deliver goods.")
+    : window.prompt(`Report payment not received for ${po.poNumber} to Finance:`, "Supplier has not received funds yet.");
+  if (note === null) return;
+  try {
+    await apiFetch(`/api/procurement/orders/${po.id}/verify-payment`, {
+      method: "POST",
+      body: JSON.stringify({ paidConfirmed, note }),
+    });
+    toast.success(paidConfirmed ? "Payment confirmed & delivery requested!" : "Finance alerted that transfer was not received.");
+    await loadAll();
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : "Action failed");
+  }
+};
+   items
   return (
     <div>
       <h2 style={{ marginTop: 0 }}>Procurement, Suppliers & Goods Receiving</h2>
@@ -429,7 +449,7 @@ export default function ProcurementPage() {
               + Add General Restock Line
             </button>
           </div>
-
+po.paymentVerifiedAt
           {draftLines.length > 0 && (
             <form onSubmit={createPo} style={{ display: "grid", gap: 10 }}>
               <ul style={{ margin: 0, paddingLeft: 20, fontSize: 13 }}>
@@ -516,6 +536,16 @@ export default function ProcurementPage() {
                         </div>
                       ))}
                     </div>
+                    {po.paymentVerifiedAt && (
+                      <div style={{ fontSize: 12, color: "#15803d" }}>
+                        ✓ Payment verified with supplier — Delivery ordered
+                      </div>
+                    )}
+                    {po.paymentIssueNote && (
+                      <div style={{ fontSize: 12, color: "#b91c1c" }}>
+                        ⚠ {po.paymentIssueNote}
+                      </div>
+                    )}
                   </div>
 
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -536,6 +566,26 @@ export default function ProcurementPage() {
                         Place Order with Supplier
                       </button>
                     )}
+                    {canProcure && po.status === "ORDERED" && !po.paymentVerifiedAt && (
+  <>
+    <button onClick={() => verifySupplierPayment(po, true)} style={{ background: "#15803d", color: "#fff", border: "none" }}>
+      Paid → Order Delivery
+    </button>
+    <button onClick={() => verifySupplierPayment(po, false)} style={{ background: "#b91c1c", color: "#fff", border: "none" }}>
+      Not Paid → Alert Finance
+    </button>
+  </>
+)}
+                    {canProcure && po.status === "ORDERED" && !po.paymentVerifiedAt && (
+  <>
+    <button onClick={() => verifySupplierPayment(po, true)} style={{ background: "#15803d", color: "#fff", border: "none" }}>
+      Paid → Order Delivery
+    </button>
+    <button onClick={() => verifySupplierPayment(po, false)} style={{ background: "#b91c1c", color: "#fff", border: "none" }}>
+      Not Paid → Alert Finance
+    </button>
+  </>
+)}
                     <button
                       type="button"
                       onClick={() => toggleOrderMessages(po.id)}
@@ -648,6 +698,7 @@ export default function ProcurementPage() {
                   </div>
 
                   {l.item.type === "ASSET" && (recvGoodByLine[l.id] ?? 0) > 0 && (
+                    
                     <div style={{ marginTop: 10, display: "grid", gap: 6 }}>
                       <div style={{ fontSize: 12, color: "#0f766e", fontWeight: 600 }}>
                         Enter Asset Tag & Serial Number for each received unit:

@@ -25,7 +25,7 @@ import { UPLOADS_ROOT } from "./services/upload.service.js";
 const app = express();
 
 // 1. Core parsers & security MUST come BEFORE all routes
-app.use(helmet());
+app.use(helmet({ contentSecurityPolicy: false }));
 app.use(cors({ origin: "http://localhost:5173", credentials: true }));
 app.use(express.json());
 app.use(cookieParser());

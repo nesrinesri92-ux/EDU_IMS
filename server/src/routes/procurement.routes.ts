@@ -245,5 +245,64 @@ router.post(
     }
   }
 );
+router.post(
+  "/orders/:id/verify-payment",
+  requireRoles(Role.ADMIN, Role.PROCUREMENT),
+  async (req, res, next) => {
+    try {
+      const poId = String(req.params.id);
+      const { paidConfirmed, note } = z
+        .object({
+          paidConfirmed: z.boolean(),
+          note: z.string().trim().max(300).optional(),
+        })
+        .parse(req.body);
 
+      const po = await prisma.purchaseOrder.findUnique({
+        where: { id: poId },
+        include: { supplier: true },
+      });
+      if (!po) {
+        return res.status(404).json({ error: "Purchase Order not found." });
+      }
+
+      const updated = await prisma.purchaseOrder.update({
+        where: { id: po.id },
+        data: paidConfirmed
+          ? {
+              paymentVerifiedAt: new Date(),
+              paymentIssueNote: null,
+              messages: {
+                create: {
+                  senderId: req.user!.id,
+                  message: `Payment confirmed with ${po.supplier.name}. Please deliver the order. ${note || ""}`.trim(),
+                },
+              },
+            }
+          : {
+              paymentVerifiedAt: null,
+              paymentIssueNote: note || "Supplier reports payment not received yet.",
+              messages: {
+                create: {
+                  senderId: req.user!.id,
+                  message: `PAYMENT NOT RECEIVED by ${po.supplier.name}. Finance: please verify/send transfer. ${note || ""}`.trim(),
+                },
+              },
+            },
+      });
+
+      await recordAudit({
+        actorId: req.user!.id,
+        action: paidConfirmed ? "PO_PAYMENT_CONFIRMED" : "PO_PAYMENT_NOT_RECEIVED",
+        entityType: "PurchaseOrder",
+        entityId: po.id,
+        details: { poNumber: po.poNumber, paidConfirmed, note },
+      });
+
+      res.json({ order: updated });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 export default router;
