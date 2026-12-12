@@ -186,10 +186,10 @@ function Workspace() {
                 : "Central University Administration"}
             </strong>
           </div>
-
+ 
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
             <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, color: "#64748b", background: "#f8fafc", padding: "5px 10px", borderRadius: 999, border: "1px solid #e2e8f0" }}>
-              <Clock size={100} /> Auto-Lock: 15m
+              <Clock size={13} /> Auto-Lock: 15m
             </span>
             <button
               onClick={() =>

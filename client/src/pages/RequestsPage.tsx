@@ -338,14 +338,15 @@ export default function RequestsPage() {
               ))}
             </select>
             <input type="number" min={1} value={pickQty} onChange={(e) => setPickQty(e.target.value)} style={{ width: 80 }} />
-            <button type="button" onClick={addDraftLine}>
-              + Add Line
-            </button>
+           
             <select value={priority} onChange={(e) => setPriority(e.target.value as "LOW" | "NORMAL" | "URGENT")}>
               <option value="LOW">Priority: LOW</option>
               <option value="NORMAL">Priority: NORMAL</option>
               <option value="URGENT">Priority: URGENT</option>
-            </select>
+            </select> 
+            <button type="button" onClick={addDraftLine}>
+              + Add Line
+            </button>
             <input
               type="date"
               value={neededByDate}
@@ -437,9 +438,114 @@ export default function RequestsPage() {
               <td>{r.totalEstimatedCost.toLocaleString()} ETB</td>
               <td><StatusBadge status={r.status} /></td>
               <td style={{ position: "relative" }}>
-  <button onClick={() => setMenuReqId(menuReqId === r.id ? null : r.id)}>
-    Open ▾
+  <td style={{ verticalAlign: "top" }}>
+  <button
+    type="button"
+    onClick={() => setMenuReqId(menuReqId === r.id ? null : r.id)}
+  >
+    {menuReqId === r.id ? "Open ▲" : "Open ▾"}
   </button>
+
+  {menuReqId === r.id && (
+    <div
+      style={{
+        marginTop: 6,
+        background: "#fff",
+        border: "1px solid #cbd5e1",
+        borderRadius: 8,
+        padding: 6,
+        display: "flex",
+        flexDirection: "column",
+        gap: 4,
+        minWidth: 185,
+      }}
+    >
+      <button
+        type="button"
+        onClick={() => {
+          setSelectedReq(r);
+          setMenuReqId(null);
+        }}
+        style={{
+          textAlign: "left",
+          border: "none",
+          background: "#eff6ff",
+          color: "#1d4ed8",
+          padding: "6px 8px",
+          borderRadius: 6,
+        }}
+      >
+        Inspect Details & Timeline
+      </button>
+
+      {r.status === "PENDING_DEPT_HEAD" && user?.role === "DEPT_HEAD" && (
+        <button
+          type="button"
+          onClick={() => {
+            setMenuReqId(null);
+            handleDecision(r.id, "APPROVE");
+          }}
+          style={{ textAlign: "left", border: "none", background: "transparent", color: "#15803d", padding: "6px 8px" }}
+        >
+          ✓ Approve Dept Request
+        </button>
+      )}
+
+      {r.status === "PENDING_COLLEGE" && user?.role === "COLLEGE_APPROVER" && (
+        <button
+          type="button"
+          onClick={() => {
+            setMenuReqId(null);
+            handleDecision(r.id, "APPROVE");
+          }}
+          style={{ textAlign: "left", border: "none", background: "transparent", color: "#15803d", padding: "6px 8px" }}
+        >
+          ✓ Approve College Request
+        </button>
+      )}
+
+      {r.status === "PENDING_UNIVERSITY" && user?.role === "UNIVERSITY_APPROVER" && (
+        <button
+          type="button"
+          onClick={() => {
+            setMenuReqId(null);
+            handleDecision(r.id, "APPROVE");
+          }}
+          style={{ textAlign: "left", border: "none", background: "transparent", color: "#15803d", padding: "6px 8px" }}
+        >
+          ✓ Approve University Request
+        </button>
+      )}
+
+      {isStore && ["APPROVED_FOR_STORE", "PARTIALLY_ISSUED", "READY_FOR_ISSUE"].includes(r.status) && (
+        <button
+          type="button"
+          onClick={() => {
+            setMenuReqId(null);
+            setSelectedReq(r);
+          }}
+          style={{ textAlign: "left", border: "none", background: "transparent", color: "#1d4ed8", padding: "6px 8px" }}
+        >
+          Issue from Store
+        </button>
+      )}
+
+      {r.status === "ISSUED_PENDING_CONFIRMATION" && r.requesterId === user?.id && (
+        <button
+          type="button"
+          onClick={() => {
+            setMenuReqId(null);
+            handleConfirmReceipt(r.id);
+          }}
+          style={{ textAlign: "left", border: "none", background: "transparent", color: "#15803d", padding: "6px 8px" }}
+        >
+          ✓ Confirm Physical Receipt
+        </button>
+      )}
+    </div>
+  )}
+</td>
+  
   {menuReqId === r.id && (
     <div
       style={{
@@ -527,7 +633,7 @@ export default function RequestsPage() {
               <strong>Payment & Dispatch:</strong> Ref {selectedReq.paymentReference} — Driver {selectedReq.driverName} ({selectedReq.driverPlate})
             </p>
           )}
-
+ 
           {selectedReq.rejectionReason && (
             <p style={{ color: "#991b1b", background: "#fee2e2", padding: 8, borderRadius: 6 }}>
               Rejection Reason: {selectedReq.rejectionReason}
@@ -676,4 +782,4 @@ export default function RequestsPage() {
       )}
     </div>
   );
-}
+} 

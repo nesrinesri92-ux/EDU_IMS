@@ -68,7 +68,7 @@ export default function AccountPage() {
       toast.error(error instanceof Error ? error.message : "Failed to update password");
     }
   };
-
+ 
   return (
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 28 }}>
       <form onSubmit={saveProfile} style={{ display: "grid", gap: 12, background: "#f8fafc", padding: 20, borderRadius: 12, border: "1px solid #e2e8f0" }}>
