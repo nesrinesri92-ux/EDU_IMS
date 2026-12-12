@@ -28,7 +28,8 @@ const STYLE_MAP: Record<string, { bg: string; fg: string; border: string; label?
 FUNDS_TRANSFERRED: { bg: "#dcfce7", fg: "#166534", border: "#bbf7d0", label: "Funds Transferred" },
 SUPPLIER_REJECTED: { bg: "#fee2e2", fg: "#991b1b", border: "#fecaca", label: "Supplier Rejected" },
 PAYMENT_AND_DRIVER: { bg: "#e0e7ff", fg: "#3730a3", border: "#c7d2fe", label: "Payment & Driver" },
- 
+PENDING_SUPPLIER_CHECK: { bg: "#ffedd5", fg: "#9a3412", border: "#fed7aa", label: "Supplier Check" },
+ SUPPLIER_DELIVERED: { bg: "#cffafe", fg: "#155e75", border: "#a5f3fc", label: "Supplier Delivered" }, 
 
 IN_REPAIR: { bg: "#fef3c7", fg: "#92400e", border: "#fde68a", label: "In Repair" },
 FIXED: { bg: "#cffafe", fg: "#155e75", border: "#a5f3fc", label: "Fixed" },

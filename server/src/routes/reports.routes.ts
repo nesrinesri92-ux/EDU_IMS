@@ -25,105 +25,180 @@ router.get("/dashboard", async (req, res, next) => {
   try {
     const user = req.user!;
 
-    const unreadMessages = await prisma.orderMessage.findMany({
-      where: { readAt: null },
-      include: {
-        sender: { select: { fullName: true, role: true } },
-        purchaseOrder: { select: { id: true, poNumber: true, supplierId: true } },
-      },
-    });
-
+    // ==================== 1. SUPPLIER DASHBOARD ====================
     if (user.role === Role.SUPPLIER) {
-      const orders = user.supplierId
-        ? await prisma.purchaseOrder.findMany({
-            where: { supplierId: user.supplierId, status: { not: PurchaseOrderStatus.DRAFT } },
-            include: { lines: true, receipts: true },
-            orderBy: { createdAt: "desc" },
-          })
-        : [];
+      const supplierVisibleStatuses: PurchaseOrderStatus[] = [
+        PurchaseOrderStatus.PENDING_SUPPLIER_CHECK,
+        PurchaseOrderStatus.ORDERED,
+        PurchaseOrderStatus.DELIVERY_REQUESTED,
+        PurchaseOrderStatus.SUPPLIER_DELIVERED,
+        PurchaseOrderStatus.PARTIALLY_RECEIVED,
+        PurchaseOrderStatus.RECEIVED,
+        PurchaseOrderStatus.PAYMENT_UNVERIFIED,
+        PurchaseOrderStatus.SUPPLIER_REJECTED,
+        PurchaseOrderStatus.SUPPLIER_UNAVAILABLE,
+        PurchaseOrderStatus.CANCELLED,
+      ];
 
-      const unacknowledged = orders.filter(
-        (o) => !o.supplierAcknowledgedAt && o.status === PurchaseOrderStatus.ORDERED
+      const [orders, unreadMsgs] = user.supplierId
+        ? await Promise.all([
+            prisma.purchaseOrder.findMany({
+              where: {
+                supplierId: user.supplierId,
+                status: { in: supplierVisibleStatuses },
+              },
+              include: { lines: { include: { item: { select: { name: true, unit: true } } } } },
+              orderBy: { createdAt: "desc" },
+            }),
+            prisma.orderMessage.findMany({
+              where: {
+                readAt: null,
+                purchaseOrder: { supplierId: user.supplierId },
+                sender: { role: { not: Role.SUPPLIER } },
+              },
+              include: {
+                sender: { select: { fullName: true } },
+                purchaseOrder: { select: { poNumber: true } },
+              },
+              take: 10,
+            }),
+          ])
+        : [[], []];
+
+      const needsCheck = orders.filter(
+        (o) =>
+          o.status === PurchaseOrderStatus.PENDING_SUPPLIER_CHECK ||
+          (!o.supplierAcknowledgedAt && o.status === PurchaseOrderStatus.ORDERED)
       );
-Role.FINANCE 
+      const readyToDeliver = orders.filter(
+        (o) =>
+          o.status === PurchaseOrderStatus.ORDERED ||
+          o.status === PurchaseOrderStatus.DELIVERY_REQUESTED ||
+          o.status === PurchaseOrderStatus.PARTIALLY_RECEIVED
+      );
+
       const notifications: Array<{
         id: string;
         title: string;
         detail: string;
         targetTab: "supplierPortal";
         severity: "info" | "warning";
-        
-      }> = unacknowledged.map((o) => ({
-        id: `sup-po-${o.id}`,
-        title: `New Purchase Order: ${o.poNumber}`,
-        detail: `Total ${Number(o.totalCost).toLocaleString()} ETB — please acknowledge and confirm delivery date.`,
-        targetTab: "supplierPortal" as const,
-        severity: "warning" as const,
-        
-      }));
+      }> = [];
 
-      for (const m of unreadMessages) {
-        if (
-          m.sender.role !== Role.SUPPLIER &&
-          user.supplierId &&
-          m.purchaseOrder.supplierId === user.supplierId
-        ) {
-          notifications.push({
-            id: `msg-${m.id}`,
-            title: `New Message on ${m.purchaseOrder.poNumber}`,
-            detail: `${m.sender.fullName}: "${m.message}"`,
-            targetTab: "supplierPortal",
-            severity: "info",
-          });
-        }
+      for (const o of needsCheck) {
+        notifications.push({
+          id: `sup-chk-${o.id}`,
+          title: `Action Needed on ${o.poNumber}`,
+          detail: `Total ${Number(o.totalCost).toLocaleString()} ETB — confirm availability / ETA or reject.`,
+          targetTab: "supplierPortal",
+          severity: "warning",
+        });
       }
-      const unreadMsgs = user.supplierId
-        ? await prisma.orderMessage.findMany({
-            where: {
-              readAt: null,
-              purchaseOrder: { supplierId: user.supplierId },
-              sender: { role: { not: Role.SUPPLIER } },
-            },
-            include: {
-              sender: { select: { fullName: true } },
-              purchaseOrder: { select: { poNumber: true } },
-            },
-            take: 5,
-          })
-        : [];
+      for (const o of orders.filter((x) => x.status === PurchaseOrderStatus.DELIVERY_REQUESTED)) {
+        notifications.push({
+          id: `sup-del-${o.id}`,
+          title: `Ready to Deliver: ${o.poNumber}`,
+          detail: "Payment confirmed. Submit Car / Driver details to deliver.",
+          targetTab: "supplierPortal",
+          severity: "info",
+        });
+      }
       for (const m of unreadMsgs) {
         notifications.push({
-          id: `msg-${m.id}`,
-          title: `New message on ${m.purchaseOrder.poNumber}`,
+          id: `sup-msg-${m.id}`,
+          title: `Message on ${m.purchaseOrder.poNumber}`,
           detail: `${m.sender.fullName}: "${m.message}"`,
           targetTab: "supplierPortal",
           severity: "info",
         });
       }
+
       return res.json({
         role: user.role,
         notifications,
         supplierMetrics: {
           totalOrders: orders.length,
-          awaitingAcknowledgement: unacknowledged.length,
-          inDelivery: orders.filter(
-            (o) =>
-              o.status === PurchaseOrderStatus.ORDERED ||
-              o.status === PurchaseOrderStatus.PARTIALLY_RECEIVED
-          ).length,
+          needsConfirmation: needsCheck.length,
+          readyToDeliver: readyToDeliver.length,
           completedOrders: orders.filter((o) => o.status === PurchaseOrderStatus.RECEIVED).length,
+          unreadMessagesCount: unreadMsgs.length,
           totalOrderValue: orders.reduce((s, o) => s + Number(o.totalCost), 0),
-          recentOrders: orders.slice(0, 5).map((o) => ({
+          recentOrders: orders.slice(0, 6).map((o) => ({
             id: o.id,
             poNumber: o.poNumber,
             status: o.status,
             totalCost: Number(o.totalCost),
-            acknowledged: Boolean(o.supplierAcknowledgedAt),
-            expectedDelivery: o.supplierExpectedDelivery,
+            paid: Boolean(o.financeTransferRef),
+            carInfo: o.deliveryVehiclePlate,
+            itemsSummary: o.lines.map((l) => `${l.item.name} × ${l.quantityOrdered}`).join(", "),
           })),
         },
       });
     }
+
+    // ==================== 2. ADMIN DASHBOARD (SYSTEM GOVERNANCE ONLY) ====================
+    if (user.role === Role.ADMIN) {
+      const [totalUsers, activeUsers, lockedUsers, totalColleges, totalDepartments, totalAuditEvents, recentAudits] =
+        await Promise.all([
+          prisma.user.count(),
+          prisma.user.count({ where: { isActive: true } }),
+          prisma.user.count({ where: { lockedUntil: { gt: new Date() } } }),
+          prisma.college.count(),
+          prisma.department.count(),
+          prisma.auditLog.count(),
+          prisma.auditLog.findMany({
+            take: 8,
+            orderBy: { createdAt: "desc" },
+            include: { actor: { select: { username: true } } },
+          }),
+        ]);
+
+      const notifications: Array<{
+        id: string;
+        title: string;
+        detail: string;
+        targetTab: "users" | "audit";
+        severity: "info" | "warning";
+      }> = [];
+
+      if (lockedUsers > 0) {
+        notifications.push({
+          id: "admin-locked",
+          title: `${lockedUsers} user account(s) currently locked`,
+          detail: "Open Users to reset password and clear lockouts.",
+          targetTab: "users",
+          severity: "warning",
+        });
+      }
+
+      return res.json({
+        role: user.role,
+        notifications,
+        adminMetrics: {
+          totalUsers,
+          activeUsers,
+          lockedUsers,
+          totalColleges,
+          totalDepartments,
+          totalAuditEvents,
+        },
+        recentAudits: recentAudits.map((a) => ({
+          id: a.id,
+          action: a.action,
+          entityType: a.entityType,
+          actor: a.actor?.username ?? "System",
+          createdAt: a.createdAt,
+        })),
+      });
+    }
+
+    // ==================== 3. SHARED DATA FOR OPERATIONAL INTERNAL ROLES ====================
+    const activeMaintenanceStatuses: MaintenanceStatus[] = [
+      MaintenanceStatus.OPEN,
+      MaintenanceStatus.IN_PROGRESS,
+      MaintenanceStatus.RECEIVED,
+      MaintenanceStatus.IN_REPAIR,
+    ];
 
     const [
       items,
@@ -131,7 +206,6 @@ Role.FINANCE
       allRequests,
       purchaseOrders,
       heldAssets,
-      recentAudits,
       openMaintenanceCount,
       unreadSupplierMessages,
     ] = await Promise.all([
@@ -154,7 +228,10 @@ Role.FINANCE
         orderBy: { submittedAt: "desc" },
       }),
       prisma.purchaseOrder.findMany({
-        include: { supplier: { select: { name: true } } },
+        include: {
+          supplier: { select: { name: true } },
+          lines: { include: { item: { select: { name: true, unit: true } } } },
+        },
         orderBy: { createdAt: "desc" },
       }),
       user.role === Role.STAFF
@@ -163,15 +240,8 @@ Role.FINANCE
             include: { item: { select: { name: true, sku: true } } },
           })
         : Promise.resolve([]),
-      user.role === Role.ADMIN
-        ? prisma.auditLog.findMany({
-            take: 6,
-            orderBy: { createdAt: "desc" },
-            include: { actor: { select: { username: true } } },
-          })
-        : Promise.resolve([]),
       prisma.maintenanceRecord.count({
-        where: { status: { in: [MaintenanceStatus.OPEN, MaintenanceStatus.IN_PROGRESS] } },
+        where: { status: { in: activeMaintenanceStatuses } },
       }),
       prisma.orderMessage.findMany({
         where: { readAt: null, sender: { role: Role.SUPPLIER } },
@@ -182,8 +252,6 @@ Role.FINANCE
         take: 8,
       }),
     ]);
-
-    void unreadSupplierMessages;
 
     const lowStockItems = items
       .filter((i) => i.currentStock <= i.reorderLevel)
@@ -198,114 +266,290 @@ Role.FINANCE
         categoryName: i.category.name,
       }));
 
+    // ==================== 4. STOREKEEPER DASHBOARD (INVENTORY ONLY, ZERO PRICES/FINANCE) ====================
+    if (user.role === Role.STORE_KEEPER) {
+      const storeIssueStatuses: RequestStatus[] = [
+        RequestStatus.APPROVED_FOR_STORE,
+        RequestStatus.PARTIALLY_ISSUED,
+        RequestStatus.READY_FOR_ISSUE,
+      ];
+      const incomingPoStatuses: PurchaseOrderStatus[] = [
+        PurchaseOrderStatus.ORDERED,
+        PurchaseOrderStatus.DELIVERY_REQUESTED,
+        PurchaseOrderStatus.SUPPLIER_DELIVERED,
+        PurchaseOrderStatus.PARTIALLY_RECEIVED,
+      ];
+
+      const requestsToIssue = allRequests.filter((r) => storeIssueStatuses.includes(r.status));
+      const incomingDeliveries = purchaseOrders.filter((p) => incomingPoStatuses.includes(p.status));
+      const deliveredTrucks = purchaseOrders.filter((p) => p.status === PurchaseOrderStatus.SUPPLIER_DELIVERED);
+
+      const notifications: Array<{
+        id: string;
+        title: string;
+        detail: string;
+        targetTab: "requests" | "procurement" | "catalogue" | "maintenance";
+        severity: "info" | "warning";
+      }> = [];
+
+      for (const po of deliveredTrucks) {
+        notifications.push({
+          id: `truck-${po.id}`,
+          title: `Incoming Delivery Truck: ${po.deliveryVehiclePlate || "Arrived"}`,
+          detail: `${po.poNumber} — Driver: ${po.deliveryDriverName || "Vendor"} (${po.deliveryDriverPhone || ""})`,
+          targetTab: "procurement",
+          severity: "warning",
+        });
+      }
+      for (const r of requestsToIssue) {
+        notifications.push({
+          id: `st-req-${r.id}`,
+          title: `Issue Request: ${r.requestNumber}`,
+          detail: `${r.requester.fullName} (${r.college.code} / ${r.department.name})`,
+          targetTab: "requests",
+          severity: "warning",
+        });
+      }
+      if (lowStockItems.length > 0) {
+        notifications.push({
+          id: "st-low",
+          title: `${lowStockItems.length} item(s) at or below reorder level`,
+          detail: lowStockItems.map((i) => `${i.name} (${i.currentStock}/${i.reorderLevel})`).join(", "),
+          targetTab: "catalogue",
+          severity: "warning",
+        });
+      }
+      if (openMaintenanceCount > 0) {
+        notifications.push({
+          id: "st-mnt",
+          title: `${openMaintenanceCount} open maintenance ticket(s)`,
+          detail: "Open Service & Garage to track repair status.",
+          targetTab: "maintenance",
+          severity: "info",
+        });
+      }
+
+      return res.json({
+        role: user.role,
+        notifications,
+        lowStockItems,
+        storeMetrics: {
+          totalItems: items.length,
+          lowStockCount: lowStockItems.length,
+          requestsToIssueCount: requestsToIssue.length,
+          incomingDeliveriesCount: incomingDeliveries.length,
+          openMaintenanceCount,
+          incomingTrucks: incomingDeliveries.slice(0, 6).map((p) => ({
+            id: p.id,
+            poNumber: p.poNumber,
+            supplierName: p.supplier.name,
+            status: p.status,
+            carInfo: p.deliveryVehiclePlate,
+            driverName: p.deliveryDriverName,
+            itemsSummary: p.lines.map((l) => `${l.item.name} (${l.quantityReceived}/${l.quantityOrdered} ${l.item.unit})`).join(", "),
+          })),
+        },
+      });
+    }
+
+    // ==================== 5. FINANCE DASHBOARD ====================
+    if (user.role === Role.FINANCE) {
+      const pendingPos = purchaseOrders.filter(
+        (p) =>
+          p.status === PurchaseOrderStatus.PENDING_FINANCE ||
+          p.status === PurchaseOrderStatus.PAYMENT_UNVERIFIED ||
+          p.status === PurchaseOrderStatus.DRAFT
+      );
+      const unpaidAlerts = purchaseOrders.filter((p) => p.status === PurchaseOrderStatus.PAYMENT_UNVERIFIED);
+
+      const notifications: Array<{
+        id: string;
+        title: string;
+        detail: string;
+        targetTab: "finance";
+        severity: "info" | "warning";
+      }> = [];
+
+      for (const po of pendingPos) {
+        notifications.push({
+          id: `fin-po-${po.id}`,
+          title:
+            po.status === PurchaseOrderStatus.PAYMENT_UNVERIFIED
+              ? `URGENT Unpaid Alert: ${po.poNumber}`
+              : `Finance Transfer Needed: ${po.poNumber}`,
+          detail: `${po.supplier.name} — ${Number(po.totalCost).toLocaleString()} ETB`,
+          targetTab: "finance",
+          severity: "warning",
+        });
+      }
+
+      const totalAllocated = colleges.reduce((s, c) => s + Number(c.allocatedBudget), 0);
+      const totalSpent = colleges.reduce((s, c) => s + Number(c.spentBudget), 0);
+
+      return res.json({
+        role: user.role,
+        notifications,
+        financeMetrics: {
+          pendingTransfersCount: pendingPos.length,
+          unpaidAlertsCount: unpaidAlerts.length,
+          totalAllocated,
+          totalSpent,
+          totalRemaining: totalAllocated - totalSpent,
+          collegeBudgets: colleges.map((c) => ({
+            id: c.id,
+            code: c.code,
+            name: c.name,
+            allocatedBudget: Number(c.allocatedBudget),
+            spentBudget: Number(c.spentBudget),
+          })),
+          pendingOrders: pendingPos.slice(0, 6).map((p) => ({
+            id: p.id,
+            poNumber: p.poNumber,
+            supplierName: p.supplier.name,
+            status: p.status,
+            totalCost: Number(p.totalCost),
+          })),
+        },
+      });
+    }
+
+    // ==================== 6. PROCUREMENT DASHBOARD ====================
+    if (user.role === Role.PROCUREMENT) {
+      const shortages = allRequests.filter(
+        (r) =>
+          (r.status === RequestStatus.AWAITING_PROCUREMENT ||
+            r.status === RequestStatus.PARTIALLY_ISSUED) &&
+          r.lines.some((l) => l.quantityRequested - l.quantityIssued - l.quantityProcured > 0)
+      );
+      const readyToSend = purchaseOrders.filter((p) => p.status === PurchaseOrderStatus.FUNDS_TRANSFERRED);
+      const awaitingFinance = purchaseOrders.filter((p) => p.status === PurchaseOrderStatus.PENDING_FINANCE);
+      const supplierAlerts = purchaseOrders.filter((p) =>
+        ([
+          PurchaseOrderStatus.PAYMENT_UNVERIFIED,
+          PurchaseOrderStatus.SUPPLIER_REJECTED,
+          PurchaseOrderStatus.SUPPLIER_UNAVAILABLE,
+        ] as PurchaseOrderStatus[]).includes(p.status)
+      );
+      const openPoStatuses: PurchaseOrderStatus[] = [
+        PurchaseOrderStatus.DRAFT,
+        PurchaseOrderStatus.PENDING_SUPPLIER_CHECK,
+        PurchaseOrderStatus.PENDING_FINANCE,
+        PurchaseOrderStatus.FUNDS_TRANSFERRED,
+        PurchaseOrderStatus.PAYMENT_UNVERIFIED,
+        PurchaseOrderStatus.ORDERED,
+        PurchaseOrderStatus.DELIVERY_REQUESTED,
+        PurchaseOrderStatus.SUPPLIER_DELIVERED,
+        PurchaseOrderStatus.PARTIALLY_RECEIVED,
+      ];
+
+      const notifications: Array<{
+        id: string;
+        title: string;
+        detail: string;
+        targetTab: "procurement";
+        severity: "info" | "warning";
+      }> = [];
+
+      for (const po of readyToSend) {
+        notifications.push({
+          id: `pr-send-${po.id}`,
+          title: `Funds Transferred — Send Order: ${po.poNumber}`,
+          detail: `Finance Ref ${po.financeTransferRef}. Send order to ${po.supplier.name}.`,
+          targetTab: "procurement",
+          severity: "info",
+        });
+      }
+      for (const po of supplierAlerts) {
+        notifications.push({
+          id: `pr-al-${po.id}`,
+          title: `Supplier Alert (${po.status}): ${po.poNumber}`,
+          detail: po.supplierRejectionReason || `${po.supplier.name} requires attention.`,
+          targetTab: "procurement",
+          severity: "warning",
+        });
+      }
+      for (const r of shortages) {
+        notifications.push({
+          id: `pr-sh-${r.id}`,
+          title: `Shortage Ready for PO: ${r.requestNumber}`,
+          detail: `${r.college.code} / ${r.department.name}`,
+          targetTab: "procurement",
+          severity: "warning",
+        });
+      }
+      for (const m of unreadSupplierMessages) {
+        notifications.push({
+          id: `pr-msg-${m.id}`,
+          title: `Message from Supplier (${m.purchaseOrder.poNumber})`,
+          detail: `${m.sender.fullName}: "${m.message}"`,
+          targetTab: "procurement",
+          severity: "info",
+        });
+      }
+
+      return res.json({
+        role: user.role,
+        notifications,
+        procurementMetrics: {
+          shortagesCount: shortages.length,
+          awaitingFinanceCount: awaitingFinance.length,
+          readyToSendCount: readyToSend.length,
+          supplierAlertsCount: supplierAlerts.length,
+          activePoCount: purchaseOrders.filter((p) => openPoStatuses.includes(p.status)).length,
+        },
+        poSummary: {
+          openCount: purchaseOrders.filter((p) => openPoStatuses.includes(p.status)).length,
+          acknowledgedCount: purchaseOrders.filter((p) => Boolean(p.supplierAcknowledgedAt)).length,
+          recentOrders: purchaseOrders.slice(0, 6).map((p) => ({
+            id: p.id,
+            poNumber: p.poNumber,
+            supplierName: p.supplier.name,
+            status: p.status,
+            totalCost: Number(p.totalCost),
+            acknowledged: Boolean(p.supplierAcknowledgedAt),
+            expectedDelivery: p.supplierExpectedDelivery,
+          })),
+        },
+      });
+    }
+
+    // ==================== 7. STAFF / DEPT_HEAD / COLLEGE_APPROVER / UNIVERSITY_APPROVER ====================
+    const hiddenUnapproved: RequestStatus[] = [
+      RequestStatus.PENDING_DEPT_HEAD,
+      RequestStatus.CHANGES_REQUESTED,
+    ];
     let scopedRequests = allRequests;
     if (user.role === Role.STAFF) {
       scopedRequests = allRequests.filter((r) => r.requesterId === user.id);
     } else if (user.role === Role.DEPT_HEAD) {
       scopedRequests = allRequests.filter((r) => r.departmentId === user.departmentId);
     } else if (user.role === Role.COLLEGE_APPROVER) {
-      scopedRequests = allRequests.filter((r) => r.collegeId === user.collegeId);
+      scopedRequests = allRequests.filter(
+        (r) => r.collegeId === user.collegeId && !hiddenUnapproved.includes(r.status)
+      );
+    } else if (user.role === Role.UNIVERSITY_APPROVER) {
+      scopedRequests = allRequests.filter((r) => !hiddenUnapproved.includes(r.status));
     }
 
     const notifications: Array<{
       id: string;
       title: string;
       detail: string;
-      targetTab: "requests" | "procurement" | "catalogue" | "assets" | "maintenance" | "finance";
+      targetTab: "requests";
       severity: "info" | "warning";
     }> = [];
-
-    if (
-      user.role === Role.PROCUREMENT ||
-      user.role === Role.FINANCE ||
-      user.role === Role.ADMIN ||
-      user.role === Role.STORE_KEEPER
-    ) {
-      for (const m of unreadMessages) {
-        if (m.sender.role === Role.SUPPLIER) {
-          notifications.push({
-            id: `sup-msg-${m.id}`,
-            title: `Message from Supplier on ${m.purchaseOrder.poNumber}`,
-            detail: `${m.sender.fullName}: "${m.message}"`,
-            targetTab: "procurement",
-            severity: "info",
-          });
-        }
-      }
-    }
-
-    if (user.role === Role.FINANCE || user.role === Role.ADMIN) {
-      for (const po of purchaseOrders.filter((p) => p.status === PurchaseOrderStatus.PENDING_FINANCE || p.status === PurchaseOrderStatus.PAYMENT_UNVERIFIED)) {
-        notifications.push({
-          id: `fin-po-${po.id}`,
-          title: `Finance Transfer Needed: ${po.poNumber}`,
-          detail: `${po.supplier.name} — ${Number(po.totalCost).toLocaleString()} ETB`,
-          targetTab: "finance",
-          severity: "warning",
-        });
-      }
-      for (const po of purchaseOrders.filter((p) => p.supplierPaymentRequestedAt && !p.paymentVerifiedAt)) {
-        notifications.push({
-          id: `payreq-fin-${po.id}`,
-          title: `Supplier Requests Payment: ${po.poNumber}`,
-          detail: po.paymentIssueNote || `${po.supplier.name} reports payment not yet in their account.`,
-          targetTab: "finance",
-          severity: "warning",
-        });
-      }
-      for (const r of allRequests.filter((x) => x.status === RequestStatus.PAYMENT_AND_DRIVER)) {
-        notifications.push({
-          id: `fin-req-${r.id}`,
-          title: `Payment & Driver action: ${r.requestNumber}`,
-          detail: `${r.college.code} / ${r.department.name} — ${Number(r.totalEstimatedCost).toLocaleString()} ETB`,
-          targetTab: "requests",
-          severity: "warning",
-        });
-      }
-    }
-
-    if (user.role === Role.PROCUREMENT || user.role === Role.ADMIN) {
-      for (const po of purchaseOrders.filter((p) => p.status === PurchaseOrderStatus.FUNDS_TRANSFERRED)) {
-        notifications.push({
-          id: `proc-ft-${po.id}`,
-          title: `Funds Transferred — Place Order with Supplier: ${po.poNumber}`,
-          detail: `${po.supplier.name} — ${Number(po.totalCost).toLocaleString()} ETB`,
-          targetTab: "procurement",
-          severity: "info",
-        });
-      }
-      for (const po of purchaseOrders.filter((p) => p.status === PurchaseOrderStatus.SUPPLIER_REJECTED)) {
-        notifications.push({
-          id: `proc-rej-${po.id}`,
-          title: `Supplier Rejected ${po.poNumber}`,
-          detail: `${po.supplier.name} rejected the purchase order.`,
-          targetTab: "procurement",
-          severity: "warning",
-        });
-      }
-      for (const po of purchaseOrders.filter((p) => p.supplierPaymentRequestedAt && !p.paymentVerifiedAt)) {
-        notifications.push({
-          id: `payreq-proc-${po.id}`,
-          title: `Supplier Requests Payment: ${po.poNumber}`,
-          detail: po.paymentIssueNote || `${po.supplier.name} reports payment not yet in their account.`,
-          targetTab: "procurement",
-          severity: "warning",
-        });
-      }
-    }
 
     if (user.role === Role.DEPT_HEAD && user.departmentId) {
       for (const r of scopedRequests.filter((x) => x.status === RequestStatus.PENDING_DEPT_HEAD)) {
         notifications.push({
           id: `req-${r.id}`,
           title: `[${r.priority}] Approval needed: ${r.requestNumber}`,
-          detail: `${r.requester.fullName} — ${Number(r.totalEstimatedCost).toLocaleString()} ETB ("${r.purpose}")`,
+          detail: `${r.requester.fullName} — ${Number(r.totalEstimatedCost).toLocaleString()} ETB`,
           targetTab: "requests",
           severity: "warning",
         });
       }
     }
-  
     if (user.role === Role.COLLEGE_APPROVER && user.collegeId) {
       for (const r of scopedRequests.filter((x) => x.status === RequestStatus.PENDING_COLLEGE)) {
         notifications.push({
@@ -317,7 +561,6 @@ Role.FINANCE
         });
       }
     }
-
     if (user.role === Role.UNIVERSITY_APPROVER) {
       for (const r of scopedRequests.filter((x) => x.status === RequestStatus.PENDING_UNIVERSITY)) {
         notifications.push({
@@ -328,91 +571,6 @@ Role.FINANCE
           severity: "warning",
         });
       }
-    }
- 
-    const storeActionStatuses: RequestStatus[] = [
-      RequestStatus.APPROVED_FOR_STORE,
-      RequestStatus.PARTIALLY_ISSUED,
-      RequestStatus.READY_FOR_ISSUE,
-    ];
-    if (user.role === Role.STORE_KEEPER || user.role === Role.ADMIN) {
-      for (const po of purchaseOrders.filter((p) => p.status === PurchaseOrderStatus.SUPPLIER_DELIVERED)) {
-     notifications.push({
-       id: `truck-${po.id}`,
-       title: `Incoming Delivery Truck: ${po.deliveryVehiclePlate || "Delivery Arrived"}`,
-       detail: `${po.poNumber} — Driver: ${po.deliveryDriverName || "Vendor"} (${po.deliveryDriverPhone || ""})`,
-       targetTab: "procurement",
-       severity: "warning",
-     });
-   }
-      for (const r of allRequests.filter((x) => storeActionStatuses.includes(x.status))) {
-        notifications.push({
-          id: `store-${r.id}`,
-          title: `Store action needed: ${r.requestNumber} (${r.status})`,
-          detail: `From ${r.requester.fullName} (${r.college.code})`,
-          targetTab: "requests",
-          severity: "warning",
-        });
-      }
-      if (lowStockItems.length > 0) {
-        notifications.push({
-          id: "low-stock-summary",
-          title: `${lowStockItems.length} item(s) at or below reorder level`,
-          detail: lowStockItems.map((i) => `${i.name} (${i.currentStock}/${i.reorderLevel})`).join(", "),
-          targetTab: "catalogue",
-          severity: "warning",
-        });
-      }
-      if (openMaintenanceCount > 0) {
-        notifications.push({
-          id: "maint-summary",
-          title: `${openMaintenanceCount} open service/garage maintenance ticket(s)`,
-          detail: "Click to view Service Care & Garage Maintenance logs.",
-          targetTab: "maintenance",
-          severity: "info",
-        });
-      }
-      for (const po of purchaseOrders.filter(
-  (p) => (p.status === PurchaseOrderStatus.ORDERED || p.status === PurchaseOrderStatus.PARTIALLY_RECEIVED) && p.supplierDispatchedAt
-)) {
-  notifications.push({
-    id: `deliv-${po.id}`,
-    title: `Incoming Delivery Truck: ${po.poNumber}`,
-    detail: `${po.deliveryVehicleType || "Vehicle"} (${po.deliveryVehiclePlate || "-"}) — Driver: ${po.deliveryDriverName || "-"}. Click to receive into inventory.`,
-    targetTab: "procurement",
-    severity: "info",
-  });
-}
-    }
-
-    
-    if (user.role === Role.PROCUREMENT || user.role === Role.ADMIN) {
-      for (const po of purchaseOrders.filter((p) => p.status === PurchaseOrderStatus.PAYMENT_UNVERIFIED)) {
-     notifications.push({
-       id: `punp-${po.id}`,
-       title: `Supplier Requests Payment: ${po.poNumber}`,
-       detail: `${po.supplier.name} reported payment not received.`,
-       targetTab: "procurement",
-       severity: "warning",
-     });
-   }
-      const shortages = allRequests.filter(
-        (r) =>
-          (r.status === RequestStatus.AWAITING_PROCUREMENT ||
-            r.status === RequestStatus.PARTIALLY_ISSUED) &&
-          r.lines.some((l) => l.quantityRequested - l.quantityIssued - l.quantityProcured > 0)
-      );
-
-      for (const r of shortages) {
-        notifications.push({
-          id: `proc-${r.id}`,
-          title: `Procurement shortage: ${r.requestNumber}`,
-          detail: `${r.college.code} / ${r.department.name} needs supplier ordering`,
-          targetTab: "procurement",
-          severity: "warning",
-        });
-      }
-      
     }
 
     for (const r of scopedRequests.filter(
@@ -427,6 +585,17 @@ Role.FINANCE
       });
     }
     for (const r of scopedRequests.filter(
+      (x) => x.requesterId === user.id && x.status === RequestStatus.READY_FOR_ISSUE && x.reminderNotifiedAt
+    )) {
+      notifications.push({
+        id: `rem-${r.id}`,
+        title: `Material Now Available: ${r.requestNumber}`,
+        detail: "Your requested item has arrived in store.",
+        targetTab: "requests",
+        severity: "info",
+      });
+    }
+    for (const r of scopedRequests.filter(
       (x) => x.requesterId === user.id && x.status === RequestStatus.ISSUED_PENDING_CONFIRMATION
     )) {
       notifications.push({
@@ -437,23 +606,10 @@ Role.FINANCE
         severity: "info",
       });
     }
-    for (const r of scopedRequests.filter(
-      (x) =>
-        x.requesterId === user.id &&
-        x.status === RequestStatus.READY_FOR_ISSUE &&
-        Boolean(x.reminderNotifiedAt)
-    )) {
-      notifications.push({
-        id: `rem-${r.id}`,
-        title: `Material Available Reminder: ${r.requestNumber}`,
-        detail: `Requested items are now available and ready for issue.`,
-        targetTab: "requests",
-        severity: "info",
-      });
-    }
 
     const issuedStatuses: RequestStatus[] = [
       RequestStatus.PARTIALLY_ISSUED,
+      RequestStatus.PAYMENT_AND_DRIVER,
       RequestStatus.ISSUED_PENDING_CONFIRMATION,
       RequestStatus.COMPLETED,
     ];
@@ -531,16 +687,10 @@ Role.FINANCE
             };
           });
 
-    const openPoStatuses: PurchaseOrderStatus[] = [
-      PurchaseOrderStatus.DRAFT,
-      PurchaseOrderStatus.ORDERED,
-      PurchaseOrderStatus.PARTIALLY_RECEIVED,
-    ];
-
     res.json({
       role: user.role,
       notifications,
-      lowStockItems: user.role === Role.STAFF ? [] : lowStockItems,
+      lowStockItems: user.role === Role.UNIVERSITY_APPROVER ? lowStockItems : [],
       usageBreakdown,
       heldAssets: heldAssets.map((a) => ({
         id: a.id,
@@ -560,28 +710,6 @@ Role.FINANCE
         requesterName: r.requester.fullName,
         submittedAt: r.submittedAt,
       })),
-      poSummary: ["ADMIN", "PROCUREMENT", "UNIVERSITY_APPROVER"].includes(user.role)
-        ? {
-            openCount: purchaseOrders.filter((p) => openPoStatuses.includes(p.status)).length,
-            acknowledgedCount: purchaseOrders.filter((p) => Boolean(p.supplierAcknowledgedAt)).length,
-            recentOrders: purchaseOrders.slice(0, 5).map((p) => ({
-              id: p.id,
-              poNumber: p.poNumber,
-              supplierName: p.supplier.name,
-              status: p.status,
-              totalCost: Number(p.totalCost),
-              acknowledged: Boolean(p.supplierAcknowledgedAt),
-              expectedDelivery: p.supplierExpectedDelivery,
-            })),
-          }
-        : null,
-      recentAudits: recentAudits.map((a) => ({
-        id: a.id,
-        action: a.action,
-        entityType: a.entityType,
-        actor: a.actor?.username ?? "System",
-        createdAt: a.createdAt,
-      })),
       summary: {
         totalItems: items.length,
         lowStockCount: lowStockItems.length,
@@ -592,9 +720,7 @@ Role.FINANCE
             r.status !== RequestStatus.REJECTED &&
             r.status !== RequestStatus.CANCELLED
         ).length,
-        completedRequestsCount: scopedRequests.filter(
-          (r) => r.status === RequestStatus.COMPLETED
-        ).length,
+        completedRequestsCount: scopedRequests.filter((r) => r.status === RequestStatus.COMPLETED).length,
         urgentPendingCount: scopedRequests.filter(
           (r) =>
             r.priority === "URGENT" &&
@@ -602,8 +728,8 @@ Role.FINANCE
             r.status !== RequestStatus.REJECTED &&
             r.status !== RequestStatus.CANCELLED
         ).length,
-        openPoCount: purchaseOrders.filter((p) => openPoStatuses.includes(p.status)).length,
-        openMaintenanceCount,
+        openPoCount: 0,
+        openMaintenanceCount: 0,
       },
     });
   } catch (err) {
@@ -613,15 +739,13 @@ Role.FINANCE
 
 router.get("/export/stock.csv", async (req, res, next) => {
   try {
-    if (req.user!.role === Role.SUPPLIER) {
-      throw new AppError(403, "Forbidden");
-    }
+    if (req.user!.role === Role.SUPPLIER) throw new AppError(403, "Forbidden");
     const items = await prisma.item.findMany({
       where: { isActive: true },
       include: { category: { select: { name: true } } },
       orderBy: { name: "asc" },
     });
-  
+
     const header = [
       "SKU", "Name", "Type", "Category", "Location", "Unit",
       "CurrentStock", "ReorderLevel", "LowStockFlag", "EstimatedUnitCost",
@@ -647,7 +771,7 @@ router.get("/export/stock.csv", async (req, res, next) => {
 router.get("/export/usage-by-college.csv", async (req, res, next) => {
   try {
     const user = req.user!;
-    if (user.role === Role.SUPPLIER) throw new AppError(403, "Forbidden");
+    if (user.role === Role.SUPPLIER || user.role === Role.STORE_KEEPER) throw new AppError(403, "Forbidden");
 
     const requestWhere: Record<string, unknown> = {};
     if (user.role === Role.DEPT_HEAD) requestWhere.departmentId = user.departmentId ?? "__none__";
@@ -699,13 +823,10 @@ router.get("/backup", requireRoles(Role.ADMIN), async (req, res, next) => {
       colleges, departments, users, categories, items, assets,
       requests, requestLines, approvalSteps, suppliers,
       purchaseOrders, purchaseOrderLines, goodsReceipts, stockMovements,
-      maintenanceRecords, systemSettings,
-      budgetTransactions, orderMessages,
+      maintenanceRecords, budgetTransactions, orderMessages, systemSettings,
     ] = await Promise.all([
-      
       prisma.college.findMany(),
       prisma.department.findMany(),
-
       prisma.user.findMany({
         select: {
           id: true, username: true, fullName: true, email: true, phone: true,
@@ -726,24 +847,32 @@ router.get("/backup", requireRoles(Role.ADMIN), async (req, res, next) => {
       prisma.goodsReceipt.findMany(),
       prisma.stockMovement.findMany(),
       prisma.maintenanceRecord.findMany(),
-      prisma.systemSetting.findMany(),
-       
-      prisma.maintenanceRecord.findMany(),
       prisma.budgetTransaction.findMany(),
       prisma.orderMessage.findMany(),
       prisma.systemSetting.findMany(),
-    ] );
+    ]);
 
     await recordAudit({ actorId: req.user!.id, action: "BACKUP_DOWNLOADED", entityType: "System" });
 
     const dateTag = new Date().toISOString().slice(0, 10);
     res.setHeader("Content-Type", "application/json; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="inventory-backup-${dateTag}.json"`);
-    res.send(JSON.stringify({ exportedAt: new Date().toISOString(), colleges, departments, users, categories, items, assets, requests, requestLines, approvalSteps, suppliers, purchaseOrders, purchaseOrderLines, goodsReceipts, stockMovements, maintenanceRecords, systemSettings }, null, 2));
+    res.send(
+      JSON.stringify(
+        {
+          exportedAt: new Date().toISOString(),
+          colleges, departments, users, categories, items, assets,
+          requests, requestLines, approvalSteps, suppliers,
+          purchaseOrders, purchaseOrderLines, goodsReceipts, stockMovements,
+          maintenanceRecords, budgetTransactions, orderMessages, systemSettings,
+        },
+        null,
+        2
+      )
+    );
   } catch (err) {
     next(err);
   }
 });
-
 
 export default router;

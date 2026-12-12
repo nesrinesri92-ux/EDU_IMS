@@ -80,9 +80,10 @@ export default function RequestsPage() {
 
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [menuReqId, setMenuReqId] = useState<string | null>(null);
 
   const canCreate = user?.role === "STAFF" || user?.role === "DEPT_HEAD";
-  const isStore = user?.role === "STORE_KEEPER" || user?.role === "ADMIN";
+ const isStore = user?.role === "STORE_KEEPER";
   const canDispatchPaymentDriver = ["ADMIN", "STORE_KEEPER", "PROCUREMENT"].includes(user?.role ?? "");
 
   const loadAll = async () => {
@@ -435,9 +436,64 @@ export default function RequestsPage() {
               <td>{r.purpose}</td>
               <td>{r.totalEstimatedCost.toLocaleString()} ETB</td>
               <td><StatusBadge status={r.status} /></td>
-              <td>
-                <button onClick={() => setSelectedReq(r)}>Open</button>
-              </td>
+              <td style={{ position: "relative" }}>
+  <button onClick={() => setMenuReqId(menuReqId === r.id ? null : r.id)}>
+    Open ▾
+  </button>
+  {menuReqId === r.id && (
+    <div
+      style={{
+        position: "absolute",
+        right: 10,
+        top: 38,
+        zIndex: 30,
+        background: "#fff",
+        border: "1px solid #cbd5e1",
+        borderRadius: 8,
+        boxShadow: "0 10px 25px rgba(15,23,42,0.14)",
+        padding: 6,
+        display: "grid",
+        gap: 4,
+        minWidth: 185,
+      }}
+    >
+      <button
+        onClick={() => {
+          setSelectedReq(r);
+          setMenuReqId(null);
+        }}
+        style={{ textAlign: "left", border: "none", background: "#eff6ff", color: "#1d4ed8" }}
+      >
+        Inspect Details & Timeline
+      </button>
+      {r.status === "PENDING_DEPT_HEAD" && user?.role === "DEPT_HEAD" && (
+        <button onClick={() => { setMenuReqId(null); handleDecision(r.id, "APPROVE"); }} style={{ textAlign: "left", border: "none", color: "#15803d" }}>
+          ✓ Approve Dept Request
+        </button>
+      )}
+      {r.status === "PENDING_COLLEGE" && user?.role === "COLLEGE_APPROVER" && (
+        <button onClick={() => { setMenuReqId(null); handleDecision(r.id, "APPROVE"); }} style={{ textAlign: "left", border: "none", color: "#15803d" }}>
+          ✓ Approve College Request
+        </button>
+      )}
+      {r.status === "PENDING_UNIVERSITY" && user?.role === "UNIVERSITY_APPROVER" && (
+        <button onClick={() => { setMenuReqId(null); handleDecision(r.id, "APPROVE"); }} style={{ textAlign: "left", border: "none", color: "#15803d" }}>
+          ✓ Approve University Request
+        </button>
+      )}
+      {isStore && ["APPROVED_FOR_STORE", "PARTIALLY_ISSUED", "READY_FOR_ISSUE"].includes(r.status) && (
+        <button onClick={() => { setMenuReqId(null); setSelectedReq(r); }} style={{ textAlign: "left", border: "none", color: "#1d4ed8" }}>
+          Issue from Store
+        </button>
+      )}
+      {r.status === "ISSUED_PENDING_CONFIRMATION" && r.requesterId === user?.id && (
+        <button onClick={() => { setMenuReqId(null); handleConfirmReceipt(r.id); }} style={{ textAlign: "left", border: "none", color: "#15803d" }}>
+          ✓ Confirm Physical Receipt
+        </button>
+      )}
+    </div>
+  )}
+</td>
             </tr>
           ))}
         </tbody>

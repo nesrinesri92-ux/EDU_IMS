@@ -145,7 +145,7 @@ export default function AdminOrgPage({ onBrandingChanged }: { onBrandingChanged?
           </button>
         </div>
       </form>
-
+ 
       <div style={{ display: "grid", gap: 16 }}>
         {colleges.map((c) => {
           // Compute college budget figures and remaining balance

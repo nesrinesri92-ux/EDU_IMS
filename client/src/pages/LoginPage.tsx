@@ -47,16 +47,13 @@ export default function LoginPage() {
       setSubmitting(false);
     }
   };
-
+   
+ const [logoBroken, setLogoBroken] = useState(false);
   return (
     <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", background: "#f1f5f9", padding: 16 }}>
       <div style={{ width: "100%", maxWidth: 460, background: "#fff", borderRadius: 12, padding: 28, boxShadow: "0 4px 20px rgba(0,0,0,0.08)" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
-          {logoUrl ? (
-            <img src={logoUrl} alt={universityName} style={{ width: 38, height: 38, objectFit: "contain", borderRadius: 6 }} />
-          ) : (
-            <Lock size={22} color="#1d4ed8" />
-          )}
+          {logoUrl && !logoBroken ? <img src={logoUrl} onError={() => setLogoBroken(true)} /> : <Lock size={22} color="#1d4ed8" />}
           <h1 style={{ fontSize: 20, margin: 0 }}>{universityName}</h1>
         </div>
         <p style={{ color: "#64748b", fontSize: 14, marginTop: 0, marginBottom: 20 }}>

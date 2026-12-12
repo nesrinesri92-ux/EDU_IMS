@@ -12,6 +12,7 @@ import type {
 } from "../types";
 
 export default function CataloguePage() {
+  
   const { user } = useAuth();
   const toast = useToast();
   const canManage = user?.role === "ADMIN" || user?.role === "STORE_KEEPER";

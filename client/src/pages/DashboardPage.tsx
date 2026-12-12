@@ -58,21 +58,50 @@ interface UsageRow {
 interface DashboardResponse {
   role: string;
   notifications: NotificationItem[];
-  supplierMetrics?: {
-    totalOrders: number;
-    awaitingAcknowledgement: number;
-    inDelivery: number;
-    completedOrders: number;
-    totalOrderValue: number;
-    recentOrders: Array<{
-      id: string;
-      poNumber: string;
-      status: string;
-      totalCost: number;
-      acknowledged: boolean;
-      expectedDelivery: string | null;
-    }>;
-  };
+ supplierMetrics?: {
+  inDelivery: number;
+  awaitingAcknowledgement: number;
+  totalOrders: number;
+  availabilityChecks: number;
+  activeOrders: number;
+  pendingDispatch: number;
+  completedOrders: number;
+  totalOrderValue: number;
+  recentOrders: Array<{
+    id: string;
+    poNumber: string;
+    status: string;
+    totalCost: number;
+    acknowledged: boolean;
+    paid: boolean;
+    expectedDelivery: string | null;
+  }>;
+};
+storeMetrics?: {
+  readyToIssueCount: number;
+  incomingDeliveriesCount: number;
+  lowStockCount: number;
+  totalItemsCount: number;
+  openMaintenanceCount: number;
+  issueQueue: Array<{
+    id: string;
+    requestNumber: string;
+    requesterName: string;
+    collegeCode: string;
+    status: string;
+  }>;
+  incomingTrucks: Array<{
+    id: string;
+    poNumber: string;
+    supplierName: string;
+    status: string;
+    vehicle: string;
+    plate: string;
+    driver: string;
+    itemsSummary: string;
+  }>;
+} | null;
+
   lowStockItems?: LowStockItem[];
   usageBreakdown?: UsageRow[];
   heldAssets?: Array<{
@@ -124,7 +153,7 @@ interface DashboardResponse {
     openMaintenanceCount?: number;
   };
 }
-
+  
 export default function DashboardPage({
   onNavigate,
 }: {
@@ -147,14 +176,15 @@ export default function DashboardPage({
   useEffect(() => {
     load();
   }, []);
-
+ 
   if (err) return <p style={{ color: "#991b1b" }}>{err}</p>;
   if (!data) return <p>Loading your dashboard...</p>;
-
+ 
   const isSupplier = data.role === "SUPPLIER";
   const isStaff = data.role === "STAFF";
   const isDeptHead = data.role === "DEPT_HEAD";
   const isCollegeApprover = data.role === "COLLEGE_APPROVER";
+  const isStoreKeeper = data.role === "STORE_KEEPER";
 
   const maxUsageVal = Math.max(
     1,
@@ -164,6 +194,20 @@ export default function DashboardPage({
   const totalReqs = data.summary?.scopedRequestsTotal ?? 0;
   const completedReqs = data.summary?.completedRequestsCount ?? 0;
   const completionRate = totalReqs > 0 ? Math.round((completedReqs / totalReqs) * 100) : 0;
+
+  const exportBtnStyle = {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 6,
+    padding: "8px 10px",
+    borderRadius: 8,
+    border: "1px solid #e2e8f0",
+    background: "#ffffff",
+    color: "#1d4ed8",
+    textDecoration: "none",
+    fontSize: 12,
+    fontWeight: 700,
+  };
 
   return (
     <div>
@@ -248,51 +292,17 @@ export default function DashboardPage({
 
       {/* SUPPLIER DEDICATED CLICKABLE KPI CARDS */}
       {isSupplier && data.supplierMetrics && (
-        <>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 14, marginBottom: 24 }}>
-            <KpiCard
-              label="Assigned POs"
-              subtitle="View all vendor orders"
-              value={data.supplierMetrics.totalOrders}
-              accent="#2563eb"
-              icon={<Truck size={18} />}
-              onClick={() => onNavigate("supplierPortal")}
-            />
-            <KpiCard
-              label="Needs Confirmation"
-              subtitle="Set delivery ETA"
-              value={data.supplierMetrics.awaitingAcknowledgement}
-              accent="#d97706"
-              highlight={data.supplierMetrics.awaitingAcknowledgement > 0}
-              icon={<Bell size={18} />}
-              onClick={() => onNavigate("supplierPortal")}
-            />
-            <KpiCard
-              label="In Delivery"
-              subtitle="Awaiting store receipt"
-              value={data.supplierMetrics.inDelivery}
-              accent="#0891b2"
-              icon={<Package size={18} />}
-              onClick={() => onNavigate("supplierPortal")}
-            />
-            <KpiCard
-              label="Completed Deliveries"
-              subtitle="Received by university"
-              value={data.supplierMetrics.completedOrders}
-              accent="#16a34a"
-              icon={<CheckCircle2 size={18} />}
-              onClick={() => onNavigate("supplierPortal")}
-            />
-            <KpiCard
-              label="Total PO Value (ETB)"
-              subtitle="Across active & past POs"
-              value={data.supplierMetrics.totalOrderValue}
-              formatLocale
-              accent="#4f46e5"
-              icon={<ShoppingCart size={18} />}
-              onClick={() => onNavigate("supplierPortal")}
-            />
-          </div>
+  <>
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 14, marginBottom: 24 }}>
+      <KpiCard label="Availability Checks" subtitle="Confirm stock or reject" value={data.supplierMetrics.availabilityChecks} accent="#d97706" highlight={data.supplierMetrics.availabilityChecks > 0} icon={<Bell size={18} />} onClick={() => onNavigate("supplierPortal")} />
+      <KpiCard label="Active Orders" subtitle="Placed by Procurement" value={data.supplierMetrics.activeOrders} accent="#2563eb" icon={<Truck size={18} />} onClick={() => onNavigate("supplierPortal")} />
+      <KpiCard label="Pending Car Dispatch" subtitle="Send vehicle & driver info" value={data.supplierMetrics.pendingDispatch} accent="#0d9488" highlight={data.supplierMetrics.pendingDispatch > 0} icon={<Package size={18} />} onClick={() => onNavigate("supplierPortal")} />
+      <KpiCard label="Completed Deliveries" subtitle="Received by store" value={data.supplierMetrics.completedOrders} accent="#16a34a" icon={<CheckCircle2 size={18} />} onClick={() => onNavigate("supplierPortal")} />
+      <KpiCard label="Total Order Value (ETB)" subtitle="Assigned orders" value={data.supplierMetrics.totalOrderValue} formatLocale accent="#4f46e5" icon={<ShoppingCart size={18} />} onClick={() => onNavigate("supplierPortal")} />
+    </div>
+    {/* Keep your existing Recent Purchase Orders table right here */}
+  
+ 
 
           <section>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
@@ -328,9 +338,66 @@ export default function DashboardPage({
           </section>
         </>
       )}
+{isStoreKeeper && data.storeMetrics && (
+  <>
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 14, marginBottom: 24 }}>
+      <KpiCard label="Ready to Issue" subtitle="Requests to hand to staff" value={data.storeMetrics.readyToIssueCount} accent="#2563eb" highlight={data.storeMetrics.readyToIssueCount > 0} icon={<ClipboardList size={18} />} onClick={() => onNavigate("requests")} />
+      <KpiCard label="Incoming Trucks" subtitle="Physical deliveries to stock" value={data.storeMetrics.incomingDeliveriesCount} accent="#0d9488" highlight={data.storeMetrics.incomingDeliveriesCount > 0} icon={<Truck size={18} />} onClick={() => onNavigate("procurement")} />
+      <KpiCard label="Low-Stock Alerts" subtitle="Items below minimum" value={data.storeMetrics.lowStockCount} accent="#dc2626" highlight={data.storeMetrics.lowStockCount > 0} icon={<TriangleAlert size={18} />} onClick={() => onNavigate("catalogue")} />
+      <KpiCard label="Catalogue Items" subtitle="Consumables & assets" value={data.storeMetrics.totalItemsCount} accent="#4f46e5" icon={<Package size={18} />} onClick={() => onNavigate("catalogue")} />
+      <KpiCard label="Open Maintenance" subtitle="Service & garage tickets" value={data.storeMetrics.openMaintenanceCount} accent="#ea580c" icon={<Wrench size={18} />} onClick={() => onNavigate("maintenance")} />
+    </div>
 
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 18, marginBottom: 24 }}>
+      <section>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+          <h3 style={{ margin: 0 }}>Requests Waiting for Store Issue</h3>
+          <button onClick={() => onNavigate("requests")}>Open Queue →</button>
+        </div>
+        <table>
+          <thead>
+            <tr><th>Req #</th><th>Requester</th><th>College</th><th>Status</th></tr>
+          </thead>
+          <tbody>
+            {data.storeMetrics.issueQueue.map((r) => (
+              <tr key={r.id} className="clickable-row" onClick={() => onNavigate("requests")}>
+                <td style={{ fontWeight: 700 }}>{r.requestNumber}</td>
+                <td>{r.requesterName}</td>
+                <td>{r.collegeCode}</td>
+                <td><StatusBadge status={r.status} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+
+      <section>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+          <h3 style={{ margin: 0 }}>Incoming Physical Deliveries</h3>
+          <button onClick={() => onNavigate("procurement")}>Receive Goods →</button>
+        </div>
+        <table>
+          <thead>
+            <tr><th>Order #</th><th>Supplier</th><th>Car / Driver</th><th>Status</th></tr>
+          </thead>
+          <tbody>
+            {data.storeMetrics.incomingTrucks.map((t) => (
+              <tr key={t.id} className="clickable-row" onClick={() => onNavigate("procurement")}>
+                <td style={{ fontWeight: 700 }}>{t.poNumber}</td>
+                <td>{t.supplierName}</td>
+                <td>{t.vehicle} ({t.plate}) • {t.driver}</td>
+                <td><StatusBadge status={t.status} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+    </div>
+  </>
+)}
       {/* INTERNAL ROLES CLICKABLE KPI CARDS */}
-      {!isSupplier && data.summary && (
+       
+      {!isSupplier && !isStoreKeeper && data.summary && (
         <>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 14, marginBottom: 20 }}>
             {isStaff ? (
@@ -770,7 +837,7 @@ function KpiCard({
           {icon}
         </span>
       </div>
-
+ 
       <div style={{ fontSize: 28, fontWeight: 800, color: highlight ? "#b91c1c" : "#0f172a", lineHeight: 1.1 }}>
         {formatLocale ? value.toLocaleString() : value}
       </div>
@@ -783,16 +850,4 @@ function KpiCard({
   );
 }
 
-const exportBtnStyle: React.CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  gap: 6,
-  padding: "6px 12px",
-  borderRadius: 8,
-  border: "1px solid #cbd5e1",
-  background: "#fff",
-  color: "#0f172a",
-  textDecoration: "none",
-  fontSize: 13,
-  fontWeight: 500,
-};
+ 

@@ -2,8 +2,9 @@
   "name": "university-inventory-server",
   "version": "1.0.0",
   "type": "module",
-  "scripts": {
+"scripts": {
     "dev": "tsx watch src/server.ts",
+    "build": "tsc --noEmit",
     "start": "tsx src/server.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

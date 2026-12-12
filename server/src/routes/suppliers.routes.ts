@@ -106,17 +106,16 @@ router.get("/portal/orders", requireRoles(Role.SUPPLIER), async (req, res, next)
     }
 
     const visibleStatuses: PurchaseOrderStatus[] = [
-      PurchaseOrderStatus.PENDING_SUPPLIER_CHECK,
-      PurchaseOrderStatus.ORDERED,
-      PurchaseOrderStatus.DELIVERY_REQUESTED,
-      PurchaseOrderStatus.SUPPLIER_DELIVERED,
-      PurchaseOrderStatus.PARTIALLY_RECEIVED,
-      PurchaseOrderStatus.RECEIVED,
-      PurchaseOrderStatus.PAYMENT_UNVERIFIED,
-      PurchaseOrderStatus.SUPPLIER_REJECTED,
-      PurchaseOrderStatus.SUPPLIER_UNAVAILABLE,
-      PurchaseOrderStatus.CANCELLED,
-    ];
+   PurchaseOrderStatus.PENDING_SUPPLIER_CHECK,
+   PurchaseOrderStatus.PENDING_FINANCE,
+   PurchaseOrderStatus.FUNDS_TRANSFERRED,
+   PurchaseOrderStatus.ORDERED,
+   PurchaseOrderStatus.SUPPLIER_DELIVERED,
+   PurchaseOrderStatus.PARTIALLY_RECEIVED,
+   PurchaseOrderStatus.RECEIVED,
+   PurchaseOrderStatus.SUPPLIER_REJECTED,
+   PurchaseOrderStatus.CANCELLED,
+ ];
 
     const orders = await prisma.purchaseOrder.findMany({
       where: {
@@ -180,7 +179,53 @@ router.post(
     }
   }
 );
+router.post(
+  "/portal/orders/:id/confirm-available",
+  requireRoles(Role.SUPPLIER),
+  async (req, res, next) => {
+    try {
+      const poId = String(req.params.id);
+      const { note } = z
+        .object({ note: z.string().trim().max(300).optional() })
+        .parse(req.body ?? {});
 
+      const po = await prisma.purchaseOrder.findUnique({ where: { id: poId } });
+      if (!po || po.supplierId !== req.user!.supplierId) {
+        throw new AppError(404, "Purchase Order not found for your supplier account.");
+      }
+      if (po.status !== PurchaseOrderStatus.PENDING_SUPPLIER_CHECK) {
+        throw new AppError(409, `PO status is ${po.status}, not awaiting availability check.`);
+      }
+
+      const updated = await prisma.purchaseOrder.update({
+        where: { id: po.id },
+        data: {
+          status: PurchaseOrderStatus.PENDING_FINANCE,
+          supplierAcknowledgedAt: new Date(),
+          supplierDispatchNote: note || "Available in supplier stock — requesting Finance payment.",
+          messages: {
+            create: {
+              senderId: req.user!.id,
+              message: `CONFIRMED AVAILABLE: ${note || "Item is in our stock. Please ask Finance to send payment."}`,
+            },
+          },
+        },
+      });
+
+      await recordAudit({
+        actorId: req.user!.id,
+        action: "SUPPLIER_CONFIRMED_AVAILABILITY",
+        entityType: "PurchaseOrder",
+        entityId: po.id,
+        details: { poNumber: po.poNumber },
+      });
+
+      res.json({ order: updated });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 router.post(
   "/portal/orders/:id/acknowledge",
   requireRoles(Role.SUPPLIER),
@@ -324,7 +369,7 @@ router.post(
     }
   }
 );
-
+data:
 router.post(
   "/portal/orders/:id/dispatch",
   requireRoles(Role.SUPPLIER),
@@ -348,6 +393,7 @@ router.post(
       if (
         po.status !== "ORDERED" &&
         po.status !== "DELIVERY_REQUESTED" &&
+        po.status !=="SUPPLIER_DELIVERED"&&
         po.status !== "PARTIALLY_RECEIVED"
       ) {
         throw new AppError(409, `Cannot dispatch order with status ${po.status}.`);
@@ -358,6 +404,7 @@ router.post(
       const updated = await prisma.purchaseOrder.update({
         where: { id: po.id },
         data: {
+         
           status: PurchaseOrderStatus.SUPPLIER_DELIVERED,
           supplierDispatchedAt: new Date(),
           deliveryVehicleType: input.vehicleType,
@@ -366,12 +413,16 @@ router.post(
           deliveryDriverPhone: input.driverPhone,
           deliveryExtraInfo: input.extraInfo || null,
           supplierDispatchNote: input.extraInfo || po.supplierDispatchNote,
+           
+ 
           messages: {
             create: {
               senderId: req.user!.id,
               message: `Goods dispatched by ${input.vehicleType} (Plate: ${input.vehiclePlate}) | Driver: ${input.driverName} (${input.driverPhone}). ${input.extraInfo ? `Info: ${input.extraInfo}` : ""}`.trim(),
             },
+            
           },
+          
         },
       });
 

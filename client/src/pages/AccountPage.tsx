@@ -79,7 +79,7 @@ export default function AccountPage() {
             {/* Labeled upload control for changing the user profile picture */}
             <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
               Upload / Change Profile Picture
-              <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleAvatarChange} disabled={uploading} />
+              <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleAvatarChange} disabled={uploading} /> 
             </label>
             {avatarUrl && (
               <button type="button" onClick={() => setAvatarUrl(null)} style={{ width: "fit-content", fontSize: 12 }}>
@@ -110,7 +110,7 @@ export default function AccountPage() {
           Save Profile
         </button>
       </form>
-
+ 
       <form onSubmit={handlePasswordSubmit} style={{ display: "grid", gap: 12, alignContent: "start", background: "#f8fafc", padding: 20, borderRadius: 12, border: "1px solid #e2e8f0" }}>
         <h2 style={{ margin: 0 }}>Security & Password</h2>
         <p style={{ margin: 0, fontSize: 13, color: "#475569" }}>

@@ -1,7 +1,7 @@
 import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from "react";
 import {
   LogOut, Users, Building2, ShieldAlert, UserCircle, LayoutDashboard,
-  Package, ArrowLeftRight, ClipboardList, ShoppingCart, Cpu, Bell, Clock, Truck, Wrench, Landmark,
+  Package, ArrowLeftRight, ClipboardList, ShoppingCart, Cpu, Bell, Clock, Truck, Wrench,
 } from "lucide-react";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { ToastProvider } from "./context/ToastContext";
@@ -21,7 +21,6 @@ import AdminUsersPage from "./pages/AdminUsersPage";
 import AdminOrgPage from "./pages/AdminOrgPage";
 import AuditLogPage from "./pages/AuditLogPage";
 import AccountPage from "./pages/AccountPage";
-
 
 type Tab =
   | "home" | "catalogue" | "assets" | "maintenance" | "requests"
@@ -49,17 +48,19 @@ function Workspace() {
   const [tab, setTab] = useState<Tab>("home");
   const [reqAlertCount, setReqAlertCount] = useState(0);
   const [procAlertCount, setProcAlertCount] = useState(0);
-  const [financeAlertCount, setFinanceAlertCount] = useState(0);
+  const [finAlertCount, setFinAlertCount] = useState(0);
   const [supAlertCount, setSupAlertCount] = useState(0);
   const [universityName, setUniversityName] = useState("University Inventory");
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  const [logoBroken, setLogoBroken] = useState(false);
 
   const loadBranding = () => {
     fetch("/api/auth/branding")
       .then((r) => r.json())
       .then((b) => {
         if (b.universityName) setUniversityName(b.universityName);
-        setLogoUrl(b.logoUrl ?? null);
+        setLogoUrl(b.logoUrl || null);
+        setLogoBroken(false);
       })
       .catch(() => {});
   };
@@ -72,10 +73,9 @@ function Workspace() {
     if (!user) return;
     apiFetch<{ notifications: Array<{ targetTab: string }> }>("/api/reports/dashboard")
       .then((res) => {
-        const nextFinanceAlerts = res.notifications.filter((n) => n.targetTab === "finance").length;
-        setFinanceAlertCount(nextFinanceAlerts);
         setReqAlertCount(res.notifications.filter((n) => n.targetTab === "requests").length);
         setProcAlertCount(res.notifications.filter((n) => n.targetTab === "procurement").length);
+        setFinAlertCount(res.notifications.filter((n) => n.targetTab === "finance").length);
         setSupAlertCount(res.notifications.filter((n) => n.targetTab === "supplierPortal").length);
       })
       .catch(() => {});
@@ -85,35 +85,45 @@ function Workspace() {
 
   const isAdmin = user.role === "ADMIN";
   const isSupplier = user.role === "SUPPLIER";
+  const isStorekeeper = user.role === "STORE_KEEPER";
   const canSeeCatalogue = !isSupplier;
   const canSeeRequests = !isSupplier;
-  const canSeeMaintenance = !isSupplier;
+  const canSeeMaintenance = !isSupplier && user.role !== "FINANCE";
   const canSeeAssets = ["ADMIN", "STORE_KEEPER", "UNIVERSITY_APPROVER"].includes(user.role);
   const canSeeLedger = ["ADMIN", "STORE_KEEPER", "PROCUREMENT", "UNIVERSITY_APPROVER"].includes(user.role);
-  const canSeeProcurement = ["ADMIN", "PROCUREMENT", "STORE_KEEPER", "UNIVERSITY_APPROVER"].includes(user.role);
+  const canSeeProcurement = ["ADMIN", "PROCUREMENT", "STORE_KEEPER", "UNIVERSITY_APPROVER", "FINANCE"].includes(user.role);
   const canSeeFinance = ["ADMIN", "FINANCE", "UNIVERSITY_APPROVER", "COLLEGE_APPROVER"].includes(user.role);
-  const totalAlerts = reqAlertCount + procAlertCount + financeAlertCount + supAlertCount;
+  const totalAlerts = reqAlertCount + procAlertCount + finAlertCount + supAlertCount;
 
   return (
     <div style={{ display: "flex", minHeight: "100vh", fontFamily: "system-ui, sans-serif" }}>
-      <aside style={{ width: 250, background: "#0f172a", color: "#fff", padding: 20, display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
+      <aside style={{ width: 255, background: "linear-gradient(180deg, #0f172a 0%, #111827 100%)", color: "#fff", padding: 20, display: "flex", flexDirection: "column", justifyContent: "space-between", flexShrink: 0 }}>
         <div>
           <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 18 }}>
-            {logoUrl && (
-              <img src={logoUrl} alt="Logo" style={{ width: 34, height: 34, objectFit: "contain", borderRadius: 6, background: "#fff", padding: 2 }} />
+            {logoUrl && !logoBroken ? (
+              <img
+                src={logoUrl}
+                alt="Logo"
+                onError={() => setLogoBroken(true)}
+                style={{ width: 36, height: 36, objectFit: "contain", borderRadius: 8, background: "#fff", padding: 2 }}
+              />
+            ) : (
+              <div style={{ width: 36, height: 36, borderRadius: 8, background: "linear-gradient(135deg, #2563eb, #1d4ed8)", display: "grid", placeItems: "center", flexShrink: 0 }}>
+                <Building2 size={20} color="#fff" />
+              </div>
             )}
-            <h2 style={{ fontSize: 15, margin: 0, color: "#fff" }}>{universityName}</h2>
+            <h2 style={{ fontSize: 15, margin: 0, color: "#fff", lineHeight: 1.25 }}>{universityName}</h2>
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 20, padding: "8px 10px", background: "#1e293b", borderRadius: 8 }}>
-            <UserAvatar fullName={user.fullName} avatarUrl={user.avatarUrl} size={34} />
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 20, padding: "10px 12px", background: "rgba(255,255,255,0.06)", borderRadius: 10, border: "1px solid rgba(255,255,255,0.08)" }}>
+            <UserAvatar fullName={user.fullName} avatarUrl={user.avatarUrl} size={36} />
             <div style={{ fontSize: 12, overflow: "hidden" }}>
-              <div style={{ fontWeight: 600, color: "#fff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{user.fullName}</div>
-              <div style={{ color: "#38bdf8" }}>{user.role}</div>
+              <div style={{ fontWeight: 700, color: "#fff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{user.fullName}</div>
+              <div style={{ color: "#38bdf8", fontWeight: 600, marginTop: 1 }}>{user.role}</div>
             </div>
           </div>
 
-          <nav style={{ display: "grid", gap: 6 }}>
+          <nav style={{ display: "grid", gap: 5 }}>
             <NavBtn active={tab === "home"} onClick={() => setTab("home")} icon={<LayoutDashboard size={16} />} label="Overview" />
             {isSupplier && (
               <NavBtn active={tab === "supplierPortal"} onClick={() => setTab("supplierPortal")} icon={<Truck size={16} />} label="Supplier Portal" badge={supAlertCount} />
@@ -130,11 +140,17 @@ function Workspace() {
             {canSeeRequests && (
               <NavBtn active={tab === "requests"} onClick={() => setTab("requests")} icon={<ClipboardList size={16} />} label="Requests" badge={reqAlertCount} />
             )}
-            {canSeeProcurement && (
-              <NavBtn active={tab === "procurement"} onClick={() => setTab("procurement")} icon={<ShoppingCart size={16} />} label="Procurement" badge={procAlertCount} />
-            )}
             {canSeeFinance && (
-              <NavBtn active={tab === "finance"} onClick={() => setTab("finance")} icon={<Landmark size={16} />} label="Finance & Budgets" badge={financeAlertCount} />
+              <NavBtn active={tab === "finance"} onClick={() => setTab("finance")} icon={<Building2 size={16} />} label="Finance & Budgets" badge={finAlertCount} />
+            )}
+            {canSeeProcurement && (
+              <NavBtn
+                active={tab === "procurement"}
+                onClick={() => setTab("procurement")}
+                icon={isStorekeeper ? <Truck size={16} /> : <ShoppingCart size={16} />}
+                label={isStorekeeper ? "Incoming Deliveries" : "Procurement"}
+                badge={procAlertCount}
+              />
             )}
             {canSeeLedger && (
               <NavBtn active={tab === "ledger"} onClick={() => setTab("ledger")} icon={<ArrowLeftRight size={16} />} label="Stock Ledger" />
@@ -149,16 +165,15 @@ function Workspace() {
             <NavBtn active={tab === "account"} onClick={() => setTab("account")} icon={<UserCircle size={16} />} label="My Profile" />
           </nav>
         </div>
-
+ 
         <button
           onClick={() => logout()}
-          style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", background: "#1e293b", color: "#f8fafc", border: "none", borderRadius: 8 }}
+          style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", background: "rgba(255,255,255,0.08)", color: "#f8fafc", border: "none", borderRadius: 8 }}
         >
           <LogOut size={16} /> Sign Out
         </button>
       </aside>
-
-      <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, background: "#f1f5f9" }}>
+       <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, background: "#f1f5f9" }}>
         <header style={{ background: "#ffffff", borderBottom: "1px solid #e2e8f0", padding: "12px 28px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
           <div style={{ fontSize: 13, color: "#475569" }}>
             <strong style={{ color: "#0f172a" }}>
@@ -174,24 +189,26 @@ function Workspace() {
 
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
             <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, color: "#64748b", background: "#f8fafc", padding: "5px 10px", borderRadius: 999, border: "1px solid #e2e8f0" }}>
-              <Clock size={13} /> Auto-Lock: 15m
+              <Clock size={100} /> Auto-Lock: 15m
             </span>
             <button
               onClick={() =>
                 setTab(
                   supAlertCount > 0
                     ? "supplierPortal"
+                    : finAlertCount > 0
+                    ? "finance"
                     : reqAlertCount > 0
                     ? "requests"
                     : procAlertCount > 0
                     ? "procurement"
-                    : financeAlertCount > 0
-                    ? "finance"
                     : "home"
                 )
               }
               style={{
-                display: "inline-flex", alignItems: "center", gap: 6,
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
                 background: totalAlerts > 0 ? "#fef3c7" : "#f8fafc",
                 borderColor: totalAlerts > 0 ? "#fcd34d" : "#e2e8f0",
                 color: totalAlerts > 0 ? "#92400e" : "#475569",
@@ -204,15 +221,15 @@ function Workspace() {
         </header>
 
         <main style={{ flex: 1, padding: 28 }}>
-          <div style={{ maxWidth: 1240, margin: "0 auto", background: "#ffffff", borderRadius: 12, padding: 24, border: "1px solid #e2e8f0", boxShadow: "0 1px 4px rgba(15, 23, 42, 0.04)" }}>
+          <div style={{ maxWidth: 1280, margin: "0 auto", background: "#ffffff", borderRadius: 14, padding: 26, border: "1px solid #e2e8f0", boxShadow: "0 4px 16px rgba(15, 23, 42, 0.04)" }}>
             {tab === "home" && <DashboardPage onNavigate={(t: Tab) => setTab(t)} />}
             {tab === "supplierPortal" && isSupplier && <SupplierPortalPage />}
             {tab === "catalogue" && canSeeCatalogue && <CataloguePage />}
             {tab === "assets" && canSeeAssets && <AssetsCenterPage />}
             {tab === "maintenance" && canSeeMaintenance && <MaintenancePage />}
             {tab === "requests" && canSeeRequests && <RequestsPage />}
-            {tab === "procurement" && canSeeProcurement && <ProcurementPage />}
             {tab === "finance" && canSeeFinance && <FinancePage />}
+            {tab === "procurement" && canSeeProcurement && <ProcurementPage />}
             {tab === "ledger" && canSeeLedger && <StockLedgerPage />}
             {tab === "users" && isAdmin && <AdminUsersPage />}
             {tab === "org" && isAdmin && <AdminOrgPage onBrandingChanged={loadBranding} />}
@@ -230,9 +247,18 @@ function NavBtn({ active, onClick, icon, label, badge }: { active: boolean; onCl
     <button
       onClick={onClick}
       style={{
-        display: "flex", alignItems: "center", justifyContent: "space-between",
-        padding: "9px 12px", borderRadius: 8, border: "none",
-        background: active ? "#1d4ed8" : "transparent", color: "#fff", cursor: "pointer", textAlign: "left", fontSize: 14,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        padding: "10px 12px",
+        borderRadius: 8,
+        border: "none",
+        background: active ? "linear-gradient(90deg, #2563eb, #1d4ed8)" : "transparent",
+        color: active ? "#fff" : "#cbd5e1",
+        cursor: "pointer",
+        textAlign: "left",
+        fontSize: 13,
+        boxShadow: active ? "0 4px 12px rgba(37, 99, 235, 0.35)" : "none",
       }}
     >
       <span style={{ display: "flex", alignItems: "center", gap: 10 }}>{icon} {label}</span>
