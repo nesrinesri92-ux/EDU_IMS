@@ -82,17 +82,19 @@ enum ApprovalDecision {
   CANCELLED
 }
 
+ 
 enum PurchaseOrderStatus {
   DRAFT
+  PENDING_SUPPLIER_CHECK
   PENDING_FINANCE
   FUNDS_TRANSFERRED
   ORDERED
+  SUPPLIER_DELIVERED
   PARTIALLY_RECEIVED
   RECEIVED
   SUPPLIER_REJECTED
   CANCELLED
 }
-
 enum MaintenanceCategory {
   SERVICE_CARE
   GARAGE_MAINTENANCE
@@ -133,18 +135,45 @@ model College {
   spentBudget        Decimal             @default(0) @db.Decimal(14, 2)
   budgetTransactions BudgetTransaction[]
 }
+model BudgetTransaction {
+  id                String          @id @default(cuid())
+  transactionNumber String          @unique
+  type              TransactionType
+  amount            Decimal         @db.Decimal(14, 2)
+  description       String
+  collegeId         String?
+  departmentId      String?
+  supplierId        String?
+  requestId         String?
+  purchaseOrderId   String?
+  createdById       String
+  createdAt         DateTime        @default(now())
 
+  college       College?       @relation(fields: [collegeId], references: [id], onDelete: SetNull)
+  department    Department?    @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  supplier      Supplier?      @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  request       Request?       @relation(fields: [requestId], references: [id], onDelete: SetNull)
+  purchaseOrder PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id], onDelete: SetNull)
+  createdBy     User           @relation("BudgetActor", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([collegeId])
+  @@index([departmentId])
+  @@index([supplierId])
+}
 model Department {
-  id        String    @id @default(cuid())
-  code      String    @unique
-  name      String
-  collegeId String
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
+  id                 String              @id @default(cuid())
+  code               String              @unique
+  name               String
+  collegeId          String
+  allocatedBudget    Decimal             @default(150000) @db.Decimal(14, 2)
+  spentBudget        Decimal             @default(0) @db.Decimal(14, 2)
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
 
-  college   College   @relation(fields: [collegeId], references: [id], onDelete: Restrict)
-  users     User[]
-  requests  Request[]
+  college            College             @relation(fields: [collegeId], references: [id], onDelete: Restrict)
+  users              User[]
+  requests           Request[]
+  budgetTransactions BudgetTransaction[]
 
   @@unique([collegeId, name])
 }
@@ -415,8 +444,13 @@ model PurchaseOrder {
   deliveryDriverName       String?
   deliveryDriverPhone      String?
   deliveryVehiclePlate     String?
+  deliveryVehicleType        String?
+  deliveryExtraInfo          String?
+  supplierPaymentRequestedAt DateTime?
   paymentVerifiedAt        DateTime?
   paymentIssueNote         String?
+  
+
 
   financeTransferredBy     User? @relation("POFinanceActor", fields: [financeTransferredById], references: [id], onDelete: SetNull)
 }
@@ -494,29 +528,7 @@ model SystemSetting {
   description String?
   updatedAt   DateTime @updatedAt
 }
-model BudgetTransaction {
-  id                String          @id @default(cuid())
-  transactionNumber String          @unique
-  type              TransactionType
-  amount            Decimal         @db.Decimal(14, 2)
-  description       String
-  collegeId         String?
-  supplierId        String?
-  requestId         String?
-  purchaseOrderId   String?
-  createdById       String
-  createdAt         DateTime        @default(now())
-
-  college       College?       @relation(fields: [collegeId], references: [id], onDelete: SetNull)
-  supplier      Supplier?      @relation(fields: [supplierId], references: [id], onDelete: SetNull)
-  request       Request?       @relation(fields: [requestId], references: [id], onDelete: SetNull)
-  purchaseOrder PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id], onDelete: SetNull)
-  createdBy     User           @relation("BudgetActor", fields: [createdById], references: [id], onDelete: Restrict)
-
-  @@index([collegeId])
-  @@index([supplierId])
-}
-
+ 
 model OrderMessage {
   id              String        @id @default(cuid())
   purchaseOrderId String

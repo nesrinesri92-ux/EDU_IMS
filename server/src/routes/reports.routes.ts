@@ -45,7 +45,7 @@ router.get("/dashboard", async (req, res, next) => {
       const unacknowledged = orders.filter(
         (o) => !o.supplierAcknowledgedAt && o.status === PurchaseOrderStatus.ORDERED
       );
-
+Role.FINANCE 
       const notifications: Array<{
         id: string;
         title: string;
@@ -234,12 +234,21 @@ router.get("/dashboard", async (req, res, next) => {
       }
     }
 
-    if (user.role === Role.FINANCE) {
-      for (const po of purchaseOrders.filter((p) => p.status === PurchaseOrderStatus.PENDING_FINANCE)) {
+    if (user.role === Role.FINANCE || user.role === Role.ADMIN) {
+      for (const po of purchaseOrders.filter((p) => p.status === PurchaseOrderStatus.PENDING_FINANCE || p.status === PurchaseOrderStatus.PAYMENT_UNVERIFIED)) {
         notifications.push({
           id: `fin-po-${po.id}`,
           title: `Finance Transfer Needed: ${po.poNumber}`,
           detail: `${po.supplier.name} — ${Number(po.totalCost).toLocaleString()} ETB`,
+          targetTab: "finance",
+          severity: "warning",
+        });
+      }
+      for (const po of purchaseOrders.filter((p) => p.supplierPaymentRequestedAt && !p.paymentVerifiedAt)) {
+        notifications.push({
+          id: `payreq-fin-${po.id}`,
+          title: `Supplier Requests Payment: ${po.poNumber}`,
+          detail: po.paymentIssueNote || `${po.supplier.name} reports payment not yet in their account.`,
           targetTab: "finance",
           severity: "warning",
         });
@@ -255,7 +264,7 @@ router.get("/dashboard", async (req, res, next) => {
       }
     }
 
-    if (user.role === Role.PROCUREMENT) {
+    if (user.role === Role.PROCUREMENT || user.role === Role.ADMIN) {
       for (const po of purchaseOrders.filter((p) => p.status === PurchaseOrderStatus.FUNDS_TRANSFERRED)) {
         notifications.push({
           id: `proc-ft-${po.id}`,
@@ -274,6 +283,15 @@ router.get("/dashboard", async (req, res, next) => {
           severity: "warning",
         });
       }
+      for (const po of purchaseOrders.filter((p) => p.supplierPaymentRequestedAt && !p.paymentVerifiedAt)) {
+        notifications.push({
+          id: `payreq-proc-${po.id}`,
+          title: `Supplier Requests Payment: ${po.poNumber}`,
+          detail: po.paymentIssueNote || `${po.supplier.name} reports payment not yet in their account.`,
+          targetTab: "procurement",
+          severity: "warning",
+        });
+      }
     }
 
     if (user.role === Role.DEPT_HEAD && user.departmentId) {
@@ -287,7 +305,7 @@ router.get("/dashboard", async (req, res, next) => {
         });
       }
     }
-
+  
     if (user.role === Role.COLLEGE_APPROVER && user.collegeId) {
       for (const r of scopedRequests.filter((x) => x.status === RequestStatus.PENDING_COLLEGE)) {
         notifications.push({
@@ -311,13 +329,22 @@ router.get("/dashboard", async (req, res, next) => {
         });
       }
     }
-
+ 
     const storeActionStatuses: RequestStatus[] = [
       RequestStatus.APPROVED_FOR_STORE,
       RequestStatus.PARTIALLY_ISSUED,
       RequestStatus.READY_FOR_ISSUE,
     ];
     if (user.role === Role.STORE_KEEPER || user.role === Role.ADMIN) {
+      for (const po of purchaseOrders.filter((p) => p.status === PurchaseOrderStatus.SUPPLIER_DELIVERED)) {
+     notifications.push({
+       id: `truck-${po.id}`,
+       title: `Incoming Delivery Truck: ${po.deliveryVehiclePlate || "Delivery Arrived"}`,
+       detail: `${po.poNumber} — Driver: ${po.deliveryDriverName || "Vendor"} (${po.deliveryDriverPhone || ""})`,
+       targetTab: "procurement",
+       severity: "warning",
+     });
+   }
       for (const r of allRequests.filter((x) => storeActionStatuses.includes(x.status))) {
         notifications.push({
           id: `store-${r.id}`,
@@ -345,15 +372,37 @@ router.get("/dashboard", async (req, res, next) => {
           severity: "info",
         });
       }
+      for (const po of purchaseOrders.filter(
+  (p) => (p.status === PurchaseOrderStatus.ORDERED || p.status === PurchaseOrderStatus.PARTIALLY_RECEIVED) && p.supplierDispatchedAt
+)) {
+  notifications.push({
+    id: `deliv-${po.id}`,
+    title: `Incoming Delivery Truck: ${po.poNumber}`,
+    detail: `${po.deliveryVehicleType || "Vehicle"} (${po.deliveryVehiclePlate || "-"}) — Driver: ${po.deliveryDriverName || "-"}. Click to receive into inventory.`,
+    targetTab: "procurement",
+    severity: "info",
+  });
+}
     }
 
+    
     if (user.role === Role.PROCUREMENT || user.role === Role.ADMIN) {
+      for (const po of purchaseOrders.filter((p) => p.status === PurchaseOrderStatus.PAYMENT_UNVERIFIED)) {
+     notifications.push({
+       id: `punp-${po.id}`,
+       title: `Supplier Requests Payment: ${po.poNumber}`,
+       detail: `${po.supplier.name} reported payment not received.`,
+       targetTab: "procurement",
+       severity: "warning",
+     });
+   }
       const shortages = allRequests.filter(
         (r) =>
           (r.status === RequestStatus.AWAITING_PROCUREMENT ||
             r.status === RequestStatus.PARTIALLY_ISSUED) &&
           r.lines.some((l) => l.quantityRequested - l.quantityIssued - l.quantityProcured > 0)
       );
+
       for (const r of shortages) {
         notifications.push({
           id: `proc-${r.id}`,
@@ -363,6 +412,7 @@ router.get("/dashboard", async (req, res, next) => {
           severity: "warning",
         });
       }
+      
     }
 
     for (const r of scopedRequests.filter(
@@ -510,7 +560,7 @@ router.get("/dashboard", async (req, res, next) => {
         requesterName: r.requester.fullName,
         submittedAt: r.submittedAt,
       })),
-      poSummary: ["ADMIN", "PROCUREMENT", "STORE_KEEPER", "UNIVERSITY_APPROVER"].includes(user.role)
+      poSummary: ["ADMIN", "PROCUREMENT", "UNIVERSITY_APPROVER"].includes(user.role)
         ? {
             openCount: purchaseOrders.filter((p) => openPoStatuses.includes(p.status)).length,
             acknowledgedCount: purchaseOrders.filter((p) => Boolean(p.supplierAcknowledgedAt)).length,
