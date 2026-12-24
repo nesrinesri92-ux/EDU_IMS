@@ -91,7 +91,7 @@ function Workspace() {
   const canSeeMaintenance = !isSupplier && user.role !== "FINANCE";
   const canSeeAssets = ["ADMIN", "STORE_KEEPER", "UNIVERSITY_APPROVER"].includes(user.role);
   const canSeeLedger = ["ADMIN", "STORE_KEEPER", "PROCUREMENT", "UNIVERSITY_APPROVER"].includes(user.role);
-  const canSeeProcurement = ["ADMIN", "PROCUREMENT", "STORE_KEEPER", "UNIVERSITY_APPROVER", "FINANCE"].includes(user.role);
+  const canSeeProcurement = ["ADMIN", "PROCUREMENT", "STORE_KEEPER", "UNIVERSITY_APPROVER", ].includes(user.role);
   const canSeeFinance = ["ADMIN", "FINANCE", "UNIVERSITY_APPROVER", "COLLEGE_APPROVER"].includes(user.role);
   const totalAlerts = reqAlertCount + procAlertCount + finAlertCount + supAlertCount;
 
@@ -148,8 +148,16 @@ function Workspace() {
                 active={tab === "procurement"}
                 onClick={() => setTab("procurement")}
                 icon={isStorekeeper ? <Truck size={16} /> : <ShoppingCart size={16} />}
-                label={isStorekeeper ? "Incoming Deliveries" : "Procurement"}
-                badge={procAlertCount}
+               // label={isStorekeeper ? "Incoming Deliveries" : "Procurement"}
+                
+                label={
+                user.role === "STORE_KEEPER"
+                  ? "Incoming Deliveries"
+                  : user.role === "ADMIN"
+                  ? "Purchase Approvals"
+                  : "Procurement"
+                  
+}badge={procAlertCount}
               />
             )}
             {canSeeLedger && (

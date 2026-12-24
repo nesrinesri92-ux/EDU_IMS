@@ -52,6 +52,9 @@ interface PurchaseOrder {
   status: string;
   totalCost: number;
   notes: string | null;
+  adminPaymentRequestedAt?: string | null;
+  adminPaymentApprovedAt?: string | null;
+  supplierPaidAt?: string | null;
   procurementVerifiedReceiptAt?: string | null;
   financeTransferRef: string | null;
   deliveryDriverName: string | null;
@@ -87,8 +90,11 @@ export default function ProcurementPage() {
   const { user } = useAuth();
   const toast = useToast();
   const isStorekeeperOnly = user?.role === "STORE_KEEPER";
-  const canProcure = user?.role === "ADMIN" || user?.role === "PROCUREMENT";
-  const canReceive = user?.role === "ADMIN" || user?.role === "STORE_KEEPER";
+  const canProcure = user?.role === "PROCUREMENT";
+  const canReceive = user?.role === "STORE_KEEPER";
+   const isAdminApprover = user?.role === "ADMIN";
+ // const canProcure = user?.role === "ADMIN" || user?.role === "PROCUREMENT";
+ // const canReceive = user?.role === "ADMIN" || user?.role === "STORE_KEEPER";
 
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [shortages, setShortages] = useState<ShortageLine[]>([]);
@@ -148,7 +154,30 @@ export default function ProcurementPage() {
   useEffect(() => {
     loadAll();
   }, []);
+const askAdminPaymentApproval = async (poId: string) => {
+  try {
+    await apiFetch(`/api/procurement/orders/${poId}/ask-admin-payment`, { method: "POST" });
+    toast.success("Asked Admin Approval to pay supplier.");
+    await loadAll();
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : "Failed");
+  }
+};
 
+const adminApprovePayment = async (poId: string, approve: boolean) => {
+  const reason = approve ? undefined : window.prompt("Rejection reason:") ?? undefined;
+  if (!approve && !reason) return;
+  try {
+    await apiFetch(`/api/procurement/orders/${poId}/admin-approve-payment`, {
+      method: "POST",
+      body: JSON.stringify({ approve, reason }),
+    });
+    toast.success(approve ? "Approved Procurement to pay supplier!" : "Payment approval rejected.");
+    await loadAll();
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : "Failed");
+  }
+};
   const addSupplier = async (e: FormEvent) => {
     e.preventDefault();
     try {
@@ -400,10 +429,9 @@ export default function ProcurementPage() {
               </tbody>
             </table>
           )}
-        </section>
+        </section>                 
       )}
-
-      {canProcure && (
+       {canProcure && (
         <section style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: 16, marginBottom: 26 }}>
           <h3 style={{ marginTop: 0 }}>2. Create Purchase Order (Sent to Finance)</h3>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
@@ -506,11 +534,34 @@ export default function ProcurementPage() {
                 {!isStorekeeperOnly && <td>{po.totalCost.toLocaleString()} ETB</td>}
                 <td><StatusBadge status={po.status} /></td>
                 <td style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                  {canProcure && po.status === "FUNDS_TRANSFERRED" && (
-                    <button onClick={() => placeOrderWithSupplier(po.id)} style={{ background: "#1d4ed8", color: "#fff", border: "none" }}>
-                      Send Order to Supplier
-                    </button>
-                  )}
+                 {po.status === "FUNDS_TRANSFERRED" && (
+  <>
+    {canProcure && !po.adminPaymentRequestedAt && !po.adminPaymentApprovedAt && (
+      <button onClick={() => askAdminPaymentApproval(po.id)} style={{ whiteSpace: "nowrap", background: "#d97706", color: "#fff", border: "none" }}>
+        Ask Admin Approval to Pay
+      </button>
+    )}
+    {po.adminPaymentRequestedAt && !po.adminPaymentApprovedAt && (
+      isAdminApprover ? (
+        <>
+          <button onClick={() => adminApprovePayment(po.id, true)} style={{ whiteSpace: "nowrap", background: "#15803d", color: "#fff", border: "none" }}>
+            ✓ Approve Pay Supplier
+          </button>
+          <button onClick={() => adminApprovePayment(po.id, false)} style={{ whiteSpace: "nowrap", background: "#b91c1c", color: "#fff", border: "none" }}>
+            ✕ Reject
+          </button>
+        </>
+      ) : (
+        <span style={{ fontSize: 12, color: "#92400e", fontWeight: 600 }}>Waiting Admin Approval</span>
+      )
+    )}
+    {canProcure && po.adminPaymentApprovedAt && (
+      <button onClick={() => placeOrderWithSupplier(po.id)} style={{ whiteSpace: "nowrap", background: "#1d4ed8", color: "#fff", border: "none" }}>
+        Pay & Send Order to Supplier
+      </button>
+    )}
+  </>
+)}
                  {canReceive && ["SUPPLIER_DELIVERED", "ORDERED", "PARTIALLY_RECEIVED",  ].includes(po.status) && (
   <button
     onClick={() => (receivingPo?.id === po.id ? setReceivingPo(null) : openReceiveModal(po))}
