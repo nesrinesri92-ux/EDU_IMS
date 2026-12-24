@@ -1,7 +1,7 @@
 import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from "react";
 import {
   LogOut, Users, Building2, ShieldAlert, UserCircle, LayoutDashboard,
-  Package, ArrowLeftRight, ClipboardList, ShoppingCart, Cpu, Bell, Clock, Truck, Wrench,
+  Package,Search, ArrowLeftRight, ClipboardList, ShoppingCart, Cpu, Bell, Clock, Truck, Wrench,
 } from "lucide-react";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { ToastProvider } from "./context/ToastContext";
@@ -52,7 +52,7 @@ function Workspace() {
   const [supAlertCount, setSupAlertCount] = useState(0);
   const [universityName, setUniversityName] = useState("University Inventory");
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
-
+ const [globalSearch, setGlobalSearch] = useState("");
   const loadBranding = () => {
     fetch("/api/auth/branding")
       .then((r) => r.json())
@@ -80,7 +80,7 @@ function Workspace() {
   }, [user, tab]);
 
   if (!user) return null;
-
+  
   const isAdmin = user.role === "ADMIN";
   const isSupplier = user.role === "SUPPLIER";
   const isStorekeeper = user.role === "STORE_KEEPER";
@@ -123,7 +123,7 @@ function Workspace() {
               <div style={{ color: "#38bdf8", fontWeight: 600, marginTop: 1 }}>{user.role}</div>
             </div>
           </div>
-
+  
           <nav style={{ display: "grid", gap: 5 }}>
             <NavBtn active={tab === "home"} onClick={() => setTab("home")} icon={<LayoutDashboard size={16} />} label="Overview" />
             {isSupplier && (
@@ -195,7 +195,35 @@ function Workspace() {
                 : "Central University Administration"}
             </strong>
           </div>
- 
+ <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
+         <strong style={{ color: "#0f172a", fontSize: 13 }}>
+           {user.supplier
+             ? `Vendor Portal • ${user.supplier.name}`
+             : user.department
+             ? `${user.college?.code} • ${user.department.name}`
+             : user.college
+             ? user.college.name
+             : "Central University Administration"}
+         </strong>
+
+         {canSeeRequests && (
+           <form
+             onSubmit={(e) => {
+               e.preventDefault();
+               setTab("requests");
+             }}
+             style={{ display: "flex", alignItems: "center", border: "1px solid #cbd5e1", borderRadius: 8, padding: "2px 8px", background: "#f8fafc" }}
+           >
+             <Search size={14} color="#64748b" />
+             <input
+               placeholder="Search requests..."
+               value={globalSearch}
+               onChange={(e) => setGlobalSearch(e.target.value)}
+               style={{ border: "none", background: "transparent", boxShadow: "none", padding: "4px 6px", fontSize: 13, width: 160 }}
+             />
+           </form>
+         )}
+       </div>
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
             <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, color: "#64748b", background: "#f8fafc", padding: "5px 10px", borderRadius: 999, border: "1px solid #e2e8f0" }}>
               <Clock size={13} /> Auto-Lock: 15m
@@ -225,6 +253,14 @@ function Workspace() {
             >
               <Bell size={14} />
               {totalAlerts > 0 ? `${totalAlerts} Pending Action(s)` : "No Alerts"}
+              <button
+           onClick={() => setTab("account")}
+           style={{ display: "inline-flex", alignItems: "center", gap: 7, padding: "4px 10px", background: "#f8fafc" }}
+           title="Open My Profile"
+         >
+           <UserAvatar fullName={user.fullName} avatarUrl={user.avatarUrl} size={22} />
+           <span style={{ fontSize: 12, fontWeight: 600 }}>{user.username}</span>
+         </button>
             </button>
           </div>
         </header>
@@ -244,6 +280,7 @@ function Workspace() {
             {tab === "org" && isAdmin && <AdminOrgPage onBrandingChanged={loadBranding} />}
             {tab === "audit" && isAdmin && <AuditLogPage />}
             {tab === "account" && <AccountPage />}
+            {tab === "requests" && canSeeRequests && <RequestsPage externalSearch={globalSearch} />}
           </div>
         </main>
       </div>

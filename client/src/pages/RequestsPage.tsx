@@ -1,10 +1,11 @@
 import { Fragment, useEffect, useState, type FormEvent } from "react";
-import { Check, X, RotateCcw, Send, PackageCheck, Clock } from "lucide-react";
+import { Check, X, RotateCcw, Send, PackageCheck, Clock, Search, TriangleAlert } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import StatusBadge from "../components/StatusBadge";
 import RequestStepper from "../components/RequestStepper";
+import VerticalTimeline from "../components/VerticalTimeline";
 import type { AssetRecord, ItemRecord } from "../types";
 
 interface RequestLineItem {
@@ -52,7 +53,7 @@ interface RequestRecord {
   approvalSteps: ApprovalStepEntry[];
 }
 
-export default function RequestsPage() {
+export default function RequestsPage({ externalSearch = "" }: { externalSearch?: string }) {
   const { user } = useAuth();
   const toast = useToast();
   const [requests, setRequests] = useState<RequestRecord[]>([]);
@@ -62,8 +63,15 @@ export default function RequestsPage() {
   const [selectedReq, setSelectedReq] = useState<RequestRecord | null>(null);
   const [selectedAssetsByLine, setSelectedAssetsByLine] = useState<Record<string, string[]>>({});
   const [onlyMyAction, setOnlyMyAction] = useState(false);
+  const [viewMode, setViewMode] = useState<"cards" | "table">("cards");
+  const [searchFilter, setSearchFilter] = useState(externalSearch);
 
+  // Storekeeper "Insufficient Stock" modal state
+  const [shortageModalReq, setShortageModalReq] = useState<RequestRecord | null>(null);
+
+  // Request Builder state
   const [editingRequestId, setEditingRequestId] = useState<string | null>(null);
+  const [itemSearch, setItemSearch] = useState("");
   const [purpose, setPurpose] = useState("");
   const [necessityJustification, setNecessityJustification] = useState("");
   const [remindWhenAvailable, setRemindWhenAvailable] = useState(true);
@@ -75,6 +83,10 @@ export default function RequestsPage() {
 
   const canCreate = user?.role === "STAFF" || user?.role === "DEPT_HEAD";
   const isStore = user?.role === "STORE_KEEPER";
+
+  useEffect(() => {
+    setSearchFilter(externalSearch);
+  }, [externalSearch]);
 
   const loadAll = async () => {
     try {
@@ -95,8 +107,7 @@ export default function RequestsPage() {
       setAvailableAssets(aRes.assets);
 
       if (selectedReq) {
-        const fresh = rRes.requests.find((r) => r.id === selectedReq.id) ?? null;
-        setSelectedReq(fresh);
+        setSelectedReq(rRes.requests.find((r) => r.id === selectedReq.id) ?? null);
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to load requests");
@@ -106,6 +117,18 @@ export default function RequestsPage() {
   useEffect(() => {
     loadAll();
   }, []);
+
+  const filteredItems = items.filter((i) => {
+    const q = itemSearch.trim().toLowerCase();
+    if (!q) return true;
+    return i.name.toLowerCase().includes(q) || i.sku.toLowerCase().includes(q);
+  });
+
+  useEffect(() => {
+    if (filteredItems.length > 0 && !filteredItems.some((i) => i.id === pickItemId)) {
+      setPickItemId(filteredItems[0].id);
+    }
+  }, [itemSearch]);
 
   const needsMyAction = (r: RequestRecord): boolean => {
     if (!user) return false;
@@ -163,7 +186,7 @@ export default function RequestsPage() {
         toast.success(
           user?.role === "DEPT_HEAD"
             ? "Request submitted directly to College Approver."
-            : "Request submitted to your Department Head."
+            : "Request submitted to Department Head."
         );
       }
       setEditingRequestId(null);
@@ -207,6 +230,7 @@ export default function RequestsPage() {
         body: JSON.stringify({ selectedAssetIdsByLine: selectedAssetsByLine }),
       });
       setSelectedAssetsByLine({});
+      setShortageModalReq(null);
       toast.success("Store stock check & issue processed.");
       await loadAll();
     } catch (error) {
@@ -214,32 +238,9 @@ export default function RequestsPage() {
     }
   };
 
-  const handlePaymentDriver = async (reqId: string) => {
-    const paymentReference = window.prompt("Payment / Handover Reference:", "PAY-INTERNAL-001");
-    if (!paymentReference) return;
-    const driverName = window.prompt("Driver / Messenger Name:", "Central Store Courier");
-    if (!driverName) return;
-    const driverPlate = window.prompt("Vehicle Plate / ID:", "UNI-VAN-01");
-    if (!driverPlate) return;
-
-    try {
-      await apiFetch(`/api/requests/${reqId}/payment-driver`, {
-        method: "POST",
-        body: JSON.stringify({ paymentReference, driverName, driverPlate }),
-      });
-      toast.success("Dispatched to requester for confirmation.");
-      await loadAll();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Dispatch failed");
-    }
-  };
-
   const askAdminPurchase = async (reqId: string) => {
     try {
-      await apiFetch(`/api/requests/${reqId}/ask-admin-purchase`, {
-        method: "POST",
-        body: JSON.stringify({}),
-      });
+      await apiFetch(`/api/requests/${reqId}/ask-admin-purchase`, { method: "POST", body: JSON.stringify({}) });
       toast.success("Sent to Admin for purchase approval.");
       await loadAll();
     } catch (error) {
@@ -304,6 +305,7 @@ export default function RequestsPage() {
       (r.status === "PENDING_COLLEGE" && user?.role === "COLLEGE_APPROVER") ||
       (r.status === "PENDING_UNIVERSITY" && user?.role === "UNIVERSITY_APPROVER");
 
+    const hasShortage = r.lines.some((l) => l.item.currentStock < l.quantityRequested - l.quantityIssued);
     const needsSerialPick = r.lines.some(
       (l) => l.item.type === "ASSET" && l.quantityRequested - l.quantityIssued > 0
     );
@@ -326,16 +328,14 @@ export default function RequestsPage() {
 
         {isStore && ["APPROVED_FOR_STORE", "PARTIALLY_ISSUED", "READY_FOR_ISSUE"].includes(r.status) && (
           <button
-            onClick={() => (needsSerialPick ? setSelectedReq(r) : handleStoreFulfill(r.id))}
-            style={{ whiteSpace: "nowrap", background: "#1d4ed8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 4 }}
+            onClick={() => {
+              if (hasShortage) setShortageModalReq(r);
+              else if (needsSerialPick) setSelectedReq(r);
+              else handleStoreFulfill(r.id);
+            }}
+            style={{ whiteSpace: "nowrap", background: hasShortage ? "#ea580c" : "#1d4ed8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 4 }}
           >
-            <PackageCheck size={13} /> {needsSerialPick ? "Pick Serials & Issue" : "Issue Stock"}
-          </button>
-        )}
-
-        {isStore && r.status === "PAYMENT_AND_DRIVER" && (
-          <button onClick={() => handlePaymentDriver(r.id)} style={{ whiteSpace: "nowrap", background: "#0f766e", color: "#fff", border: "none" }}>
-            Dispatch Driver
+            <PackageCheck size={13} /> {hasShortage ? "Stock Check / Shortage" : needsSerialPick ? "Pick Serials & Issue" : "Issue Stock"}
           </button>
         )}
 
@@ -380,9 +380,7 @@ export default function RequestsPage() {
 
         {["PENDING_DEPT_HEAD", "PENDING_COLLEGE", "PENDING_UNIVERSITY", "CHANGES_REQUESTED"].includes(r.status) &&
           r.requesterId === user?.id && (
-            <button onClick={() => handleCancel(r.id)} style={{ whiteSpace: "nowrap" }}>
-              Cancel
-            </button>
+            <button onClick={() => handleCancel(r.id)} style={{ whiteSpace: "nowrap" }}>Cancel</button>
           )}
 
         <button
@@ -394,22 +392,146 @@ export default function RequestsPage() {
             borderColor: selectedReq?.id === r.id ? "#0f172a" : "#cbd5e1",
           }}
         >
-          {selectedReq?.id === r.id ? "Hide ▲" : "Inspect ▾"}
+          {selectedReq?.id === r.id ? "Hide ▲" : "Inspect Timeline ▾"}
         </button>
       </div>
     );
   };
 
-  const visibleRequests = onlyMyAction ? requests.filter(needsMyAction) : requests;
+  const renderInlineDetail = (req: RequestRecord) => (
+    <div className="expand-panel" style={{ padding: 18, borderTop: "2px solid #2563eb", background: "#f8fafc", borderRadius: "0 0 10px 10px" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <h3 style={{ margin: 0 }}>{req.requestNumber}</h3>
+          <StatusBadge status={req.status} />
+          <StatusBadge status={req.priority} />
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          {["PARTIALLY_ISSUED", "ISSUED_PENDING_CONFIRMATION", "COMPLETED"].includes(req.status) && (
+            <button onClick={() => window.print()}>Print Issue Voucher</button>
+          )}
+          <button onClick={() => setSelectedReq(null)}>Hide ▲</button>
+        </div>
+      </div>
+
+      <RequestStepper status={req.status} />
+      <p style={{ color: "#475569", marginTop: 6, marginBottom: 4 }}>{req.purpose}</p>
+      {req.necessityJustification && (
+        <p style={{ color: "#334155", fontSize: 13, marginTop: 0 }}>
+          <strong>Necessity Justification:</strong> {req.necessityJustification}
+        </p>
+      )}
+      {req.rejectionReason && (
+        <p style={{ color: "#991b1b", background: "#fee2e2", padding: 8, borderRadius: 6 }}>
+          Rejection Reason: {req.rejectionReason}
+        </p>
+      )}
+
+      <table style={{ marginBottom: 14 }}>
+        <thead>
+          <tr>
+            <th>Item</th>
+            <th>Requested</th>
+            <th>Issued</th>
+            <th>Store Stock</th>
+            {isStore && ["APPROVED_FOR_STORE", "PARTIALLY_ISSUED", "READY_FOR_ISSUE"].includes(req.status) && (
+              <th>Assign Serials (Assets)</th>
+            )}
+          </tr>
+        </thead>
+        <tbody>
+          {req.lines.map((l) => {
+            const remaining = l.quantityRequested - l.quantityIssued;
+            const matchingAssets = availableAssets.filter((a) => a.itemId === l.itemId);
+            return (
+              <tr key={l.id}>
+                <td>{l.item.name} ({l.item.type})</td>
+                <td>{l.quantityRequested} {l.item.unit}</td>
+                <td>{l.quantityIssued} {l.item.unit}</td>
+                <td>{l.item.currentStock} {l.item.unit}</td>
+                {isStore && ["APPROVED_FOR_STORE", "PARTIALLY_ISSUED", "READY_FOR_ISSUE"].includes(req.status) && (
+                  <td>
+                    {l.item.type === "ASSET" && remaining > 0 ? (
+                      <div style={{ display: "grid", gap: 4 }}>
+                        {matchingAssets.map((a) => {
+                          const checked = (selectedAssetsByLine[l.id] ?? []).includes(a.id);
+                          return (
+                            <label key={a.id} style={{ fontSize: 12 }}>
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  setSelectedAssetsByLine((prev) => {
+                                    const cur = prev[l.id] ?? [];
+                                    const next = e.target.checked
+                                      ? [...cur, a.id]
+                                      : cur.filter((id) => id !== a.id);
+                                    return { ...prev, [l.id]: next };
+                                  });
+                                }}
+                              />{" "}
+                              {a.assetTag} ({a.serialNumber})
+                            </label>
+                          );
+                        })}
+                        {matchingAssets.length === 0 && <span style={{ color: "#b91c1c" }}>0 available (needs procurement)</span>}
+                      </div>
+                    ) : (
+                      <span style={{ color: "#64748b" }}>Auto-checked from stock</span>
+                    )}
+                  </td>
+                )}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+
+      {isStore && ["APPROVED_FOR_STORE", "PARTIALLY_ISSUED", "READY_FOR_ISSUE"].includes(req.status) && (
+        <div style={{ marginBottom: 14 }}>
+          <button onClick={() => handleStoreFulfill(req.id)} style={{ background: "#1d4ed8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <PackageCheck size={15} /> Check Stock & Issue Selected
+          </button>
+        </div>
+      )}
+
+      <h4 style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
+        <Clock size={15} /> Full Vertical Timeline
+      </h4>
+      <VerticalTimeline steps={req.approvalSteps} />
+    </div>
+  );
+
+  const visibleRequests = requests
+    .filter((r) => (onlyMyAction ? needsMyAction(r) : true))
+    .filter((r) => {
+      const q = searchFilter.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        r.requestNumber.toLowerCase().includes(q) ||
+        r.purpose.toLowerCase().includes(q) ||
+        r.requester.fullName.toLowerCase().includes(q) ||
+        r.lines.some((l) => l.item.name.toLowerCase().includes(q))
+      );
+    });
+
   const actionCount = requests.filter(needsMyAction).length;
+  const adminPendingCount = requests.filter((r) => r.status === "PENDING_ADMIN_PURCHASE").length;
 
   return (
     <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+      {user?.role === "ADMIN" && adminPendingCount > 0 && (
+        <div style={{ background: "#fffbeb", border: "1px solid #fcd34d", borderLeft: "4px solid #d97706", padding: "10px 14px", borderRadius: 8, marginBottom: 14, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <strong style={{ color: "#92400e" }}>New Purchase Request: {adminPendingCount} request(s) awaiting Admin purchase approval.</strong>
+          <button onClick={() => setOnlyMyAction(true)} style={{ fontSize: 12 }}>Filter Pending</button>
+        </div>
+      )}
+
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 14 }}>
         <div>
           <h2 style={{ margin: 0 }}>Requests & Multi-Level Approvals</h2>
           <div style={{ fontSize: 13, color: "#64748b", marginTop: 4 }}>
-            Small-request auto-skip limit (consumables only): <strong>{smallMaxCost.toLocaleString()} ETB</strong>
+            Small-request skip limit: <strong>{smallMaxCost.toLocaleString()} ETB</strong>
             {user?.role === "ADMIN" && (
               <button onClick={updateSkipThreshold} style={{ marginLeft: 10, fontSize: 12, padding: "2px 8px" }}>
                 Edit Limit
@@ -418,35 +540,58 @@ export default function RequestsPage() {
           </div>
         </div>
 
-        <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 14, cursor: "pointer", background: "#eff6ff", padding: "6px 12px", borderRadius: 8 }}>
-          <input type="checkbox" checked={onlyMyAction} onChange={(e) => setOnlyMyAction(e.target.checked)} />
-          Waiting on Me ({actionCount})
-        </label>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", border: "1px solid #cbd5e1", borderRadius: 8, padding: "2px 8px", background: "#fff" }}>
+            <Search size={14} color="#64748b" />
+            <input
+              placeholder="Filter requests..."
+              value={searchFilter}
+              onChange={(e) => setSearchFilter(e.target.value)}
+              style={{ border: "none", boxShadow: "none", width: 150 }}
+            />
+          </div>
+
+          <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, cursor: "pointer", background: "#eff6ff", padding: "6px 10px", borderRadius: 8 }}>
+            <input type="checkbox" checked={onlyMyAction} onChange={(e) => setOnlyMyAction(e.target.checked)} />
+            My Queue ({actionCount})
+          </label>
+
+          <button onClick={() => setViewMode(viewMode === "cards" ? "table" : "cards")}>
+            {viewMode === "cards" ? "Table View" : "Card View"}
+          </button>
+        </div>
       </div>
 
+      {/* New / Edit Request Form with Searchable Product Picker */}
       {(canCreate || editingRequestId) && (
         <form onSubmit={submitRequestForm} style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: 16, marginBottom: 22 }}>
           <div style={{ fontWeight: 600, marginBottom: 10 }}>
-            {editingRequestId ? "Edit & Resubmit Returned Request" : "Submit New Item Request"}
+            {editingRequestId ? "Edit & Resubmit Returned Request" : "New Material Request"}
           </div>
 
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
-            <select value={pickItemId} onChange={(e) => setPickItemId(e.target.value)} style={{ minWidth: 240 }}>
-              {items.length === 0 && <option value="">-- No items loaded --</option>}
-              {items.map((i) => (
+            <input
+              placeholder="Search product..."
+              value={itemSearch}
+              onChange={(e) => setItemSearch(e.target.value)}
+              style={{ width: 160 }}
+            />
+            <select value={pickItemId} onChange={(e) => setPickItemId(e.target.value)} style={{ minWidth: 230, flex: 1 }}>
+              {filteredItems.length === 0 && <option value="">-- No matching item --</option>}
+              {filteredItems.map((i) => (
                 <option key={i.id} value={i.id}>
                   [{i.type}] {i.name} — Stock: {i.currentStock} ({i.estimatedUnitCost} ETB)
                 </option>
               ))}
             </select>
-            <input type="number" min={1} value={pickQty} onChange={(e) => setPickQty(e.target.value)} style={{ width: 80 }} />
-            <button type="button" onClick={addDraftLine}>+ Add Line</button>
+            <input type="number" min={1} value={pickQty} onChange={(e) => setPickQty(e.target.value)} style={{ width: 75 }} />
+            <button type="button" onClick={addDraftLine}>+ Add Item</button>
             <select value={priority} onChange={(e) => setPriority(e.target.value as "LOW" | "NORMAL" | "URGENT")}>
-              <option value="LOW">Priority: LOW</option>
-              <option value="NORMAL">Priority: NORMAL</option>
-              <option value="URGENT">Priority: URGENT</option>
+              <option value="LOW">Low</option>
+              <option value="NORMAL">Normal</option>
+              <option value="URGENT">URGENT</option>
             </select>
-            <input type="date" value={neededByDate} onChange={(e) => setNeededByDate(e.target.value)} title="Needed by date (optional)" />
+            <input type="date" value={neededByDate} onChange={(e) => setNeededByDate(e.target.value)} />
           </div>
 
           {draftLines.length > 0 && (
@@ -466,204 +611,145 @@ export default function RequestsPage() {
           )}
 
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 8, marginBottom: 10 }}>
-            <input
-              placeholder="Purpose (min 5 chars, e.g., Lab chemicals)"
-              value={purpose}
-              onChange={(e) => setPurpose(e.target.value)}
-              required
-              minLength={5}
-            />
-            <input
-              placeholder="Necessity Justification (min 5 chars — why needed)"
-              value={necessityJustification}
-              onChange={(e) => setNecessityJustification(e.target.value)}
-              required
-              minLength={5}
-            />
+            <textarea rows={2} placeholder="Purpose (min 5 chars)" value={purpose} onChange={(e) => setPurpose(e.target.value)} required minLength={5} />
+            <textarea rows={2} placeholder="Necessity Justification (min 5 chars)" value={necessityJustification} onChange={(e) => setNecessityJustification(e.target.value)} required minLength={5} />
           </div>
 
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
             <label style={{ fontSize: 13, display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
-              <input
-                type="checkbox"
-                checked={remindWhenAvailable}
-                onChange={(e) => setRemindWhenAvailable(e.target.checked)}
-              />
+              <input type="checkbox" checked={remindWhenAvailable} onChange={(e) => setRemindWhenAvailable(e.target.checked)} />
               Remind me when available if out of stock
             </label>
-            <button
-              type="submit"
-              disabled={draftLines.length === 0}
-              style={{ background: "#1d4ed8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 6 }}
-            >
+            <button type="submit" disabled={draftLines.length === 0} style={{ background: "#1d4ed8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 6 }}>
               <Send size={15} /> {editingRequestId ? "Resubmit" : "Submit Request"}
             </button>
           </div>
         </form>
       )}
 
-      <table>
-        <thead>
-          <tr>
-            <th>Request #</th>
-            <th>Priority</th>
-            <th>Requester / Dept</th>
-            <th>Purpose</th>
-            <th>Est. Cost</th>
-            <th>Status</th>
-            <th>Actions & Inspect</th>
-          </tr>
-        </thead>
-        <tbody>
+      {/* CARD VIEW OR TABLE VIEW */}
+      {viewMode === "cards" ? (
+        <div style={{ display: "grid", gap: 12 }}>
           {visibleRequests.map((r) => {
             const isOpen = selectedReq?.id === r.id;
             return (
-              <Fragment key={r.id}>
-                <tr style={{ background: isOpen ? "#eff6ff" : needsMyAction(r) ? "#fefce8" : undefined }}>
-                  <td style={{ fontWeight: 700, whiteSpace: "nowrap" }}>{r.requestNumber}</td>
-                  <td><StatusBadge status={r.priority} /></td>
-                  <td>
-                    {r.requester.fullName}
-                    <div style={{ fontSize: 12, color: "#64748b" }}>{r.college.code} / {r.department.name}</div>
-                  </td>
-                  <td>{r.purpose}</td>
-                  <td style={{ whiteSpace: "nowrap" }}>{r.totalEstimatedCost.toLocaleString()} ETB</td>
-                  <td><StatusBadge status={r.status} /></td>
-                  <td>{renderQuickButtons(r)}</td>
-                </tr>
-
-                {isOpen && selectedReq && (
-                  <tr>
-                    <td colSpan={7} style={{ background: "#f8fafc", padding: 0 }}>
-                      <div className="expand-panel" style={{ padding: 18, borderTop: "2px solid #2563eb", borderBottom: "2px solid #cbd5e1" }}>
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                            <h3 style={{ margin: 0 }}>{selectedReq.requestNumber}</h3>
-                            <StatusBadge status={selectedReq.status} />
-                            <StatusBadge status={selectedReq.priority} />
-                            {selectedReq.neededByDate && (
-                              <span style={{ fontSize: 12, color: "#475569" }}>
-                                Needed by: {new Date(selectedReq.neededByDate).toLocaleDateString()}
-                              </span>
-                            )}
-                          </div>
-                          <div style={{ display: "flex", gap: 8 }}>
-                            {selectedReq.status === "ISSUED_PENDING_CONFIRMATION" && selectedReq.requesterId === user?.id && (
-                              <button onClick={() => handleConfirmReceipt(selectedReq.id)} style={{ background: "#15803d", color: "#fff", border: "none" }}>
-                                ✓ Confirm Physical Receipt
-                              </button>
-                            )}
-                            {["PARTIALLY_ISSUED", "ISSUED_PENDING_CONFIRMATION", "COMPLETED"].includes(selectedReq.status) && (
-                              <button onClick={() => window.print()}>Print Issue Voucher</button>
-                            )}
-                            <button onClick={() => setSelectedReq(null)}>Hide ▲</button>
-                          </div>
-                        </div>
-
-                        <RequestStepper status={selectedReq.status} />
-                        <p style={{ color: "#475569", marginTop: 6, marginBottom: 4 }}>{selectedReq.purpose}</p>
-                        {selectedReq.necessityJustification && (
-                          <p style={{ color: "#334155", fontSize: 13, marginTop: 0 }}>
-                            <strong>Necessity Justification:</strong> {selectedReq.necessityJustification}
-                          </p>
-                        )}
-
-                        {selectedReq.rejectionReason && (
-                          <p style={{ color: "#991b1b", background: "#fee2e2", padding: 8, borderRadius: 6 }}>
-                            Rejection Reason: {selectedReq.rejectionReason}
-                          </p>
-                        )}
-
-                        <h4 style={{ marginBottom: 8 }}>Requested Items</h4>
-                        <table style={{ marginBottom: 14 }}>
-                          <thead>
-                            <tr>
-                              <th>Item</th>
-                              <th>Requested</th>
-                              <th>Issued</th>
-                              <th>Store Stock</th>
-                              {isStore && ["APPROVED_FOR_STORE", "PARTIALLY_ISSUED", "READY_FOR_ISSUE"].includes(selectedReq.status) && (
-                                <th>Assign Serials (Assets)</th>
-                              )}
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {selectedReq.lines.map((l) => {
-                              const remaining = l.quantityRequested - l.quantityIssued;
-                              const matchingAssets = availableAssets.filter((a) => a.itemId === l.itemId);
-                              return (
-                                <tr key={l.id}>
-                                  <td>{l.item.name} ({l.item.type})</td>
-                                  <td>{l.quantityRequested} {l.item.unit}</td>
-                                  <td>{l.quantityIssued} {l.item.unit}</td>
-                                  <td>{l.item.currentStock} {l.item.unit}</td>
-                                  {isStore && ["APPROVED_FOR_STORE", "PARTIALLY_ISSUED", "READY_FOR_ISSUE"].includes(selectedReq.status) && (
-                                    <td>
-                                      {l.item.type === "ASSET" && remaining > 0 ? (
-                                        <div style={{ display: "grid", gap: 4 }}>
-                                          {matchingAssets.map((a) => {
-                                            const checked = (selectedAssetsByLine[l.id] ?? []).includes(a.id);
-                                            return (
-                                              <label key={a.id} style={{ fontSize: 12 }}>
-                                                <input
-                                                  type="checkbox"
-                                                  checked={checked}
-                                                  onChange={(e) => {
-                                                    setSelectedAssetsByLine((prev) => {
-                                                      const cur = prev[l.id] ?? [];
-                                                      const next = e.target.checked
-                                                        ? [...cur, a.id]
-                                                        : cur.filter((id) => id !== a.id);
-                                                      return { ...prev, [l.id]: next };
-                                                    });
-                                                  }}
-                                                />{" "}
-                                                {a.assetTag} ({a.serialNumber})
-                                              </label>
-                                            );
-                                          })}
-                                          {matchingAssets.length === 0 && <span style={{ color: "#b91c1c" }}>0 available (needs procurement)</span>}
-                                        </div>
-                                      ) : (
-                                        <span style={{ color: "#64748b" }}>Auto-checked from stock</span>
-                                      )}
-                                    </td>
-                                  )}
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-
-                        {isStore && ["APPROVED_FOR_STORE", "PARTIALLY_ISSUED", "READY_FOR_ISSUE"].includes(selectedReq.status) && (
-                          <div style={{ marginBottom: 14 }}>
-                            <button onClick={() => handleStoreFulfill(selectedReq.id)} style={{ background: "#1d4ed8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 6 }}>
-                              <PackageCheck size={15} /> Check Stock & Issue Selected
-                            </button>
-                          </div>
-                        )}
-
-                        <h4 style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
-                          <Clock size={15} /> Approval & Audit Timeline
-                        </h4>
-                        <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>
-                          {selectedReq.approvalSteps.map((s) => (
-                            <li key={s.id} style={{ marginBottom: 4 }}>
-                              <strong>{s.level}</strong> → <code>{s.decision}</code> by{" "}
-                              {s.actor ? s.actor.fullName : "System"} ({new Date(s.createdAt).toLocaleString()})
-                              {s.comment && <span style={{ color: "#475569" }}> — "{s.comment}"</span>}
-                            </li>
-                          ))}
-                        </ul>
+              <div
+                key={r.id}
+                style={{
+                  background: "#fff",
+                  border: `1px solid ${isOpen ? "#2563eb" : "#e2e8f0"}`,
+                  borderRadius: 12,
+                  boxShadow: "0 2px 6px rgba(15, 23, 42, 0.05)",
+                  overflow: "hidden",
+                }}
+              >
+                <div style={{ padding: 16 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
+                    <div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <strong style={{ fontSize: 15 }}>{r.requestNumber}</strong>
+                        <StatusBadge status={r.priority} />
+                        <span style={{ fontSize: 12, color: "#64748b" }}>
+                          {r.college.code} / {r.department.name} • {r.requester.fullName}
+                        </span>
                       </div>
-                    </td>
-                  </tr>
-                )}
-              </Fragment>
+                      <div style={{ fontSize: 14, fontWeight: 600, marginTop: 6 }}>
+                        {r.lines.map((l) => `${l.item.name} × ${l.quantityRequested} ${l.item.unit}`).join(", ")}
+                        <span style={{ color: "#475569", fontWeight: 500, marginLeft: 8 }}>
+                          ({r.totalEstimatedCost.toLocaleString()} ETB)
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 13, color: "#475569", marginTop: 4 }}>{r.purpose}</div>
+                    </div>
+
+                    <StatusBadge status={r.status} />
+                  </div>
+
+                  <div style={{ marginTop: 12, paddingTop: 10, borderTop: "1px solid #f1f5f9" }}>
+                    {renderQuickButtons(r)}
+                  </div>
+                </div>
+
+                {isOpen && selectedReq && renderInlineDetail(selectedReq)}
+              </div>
             );
           })}
-        </tbody>
-      </table>
+        </div>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Request #</th>
+              <th>Priority</th>
+              <th>Requester / Dept</th>
+              <th>Purpose</th>
+              <th>Est. Cost</th>
+              <th>Status</th>
+              <th>Actions & Inspect</th>
+            </tr>
+          </thead>
+          <tbody>
+            {visibleRequests.map((r) => {
+              const isOpen = selectedReq?.id === r.id;
+              return (
+                <Fragment key={r.id}>
+                  <tr style={{ background: isOpen ? "#eff6ff" : needsMyAction(r) ? "#fefce8" : undefined }}>
+                    <td style={{ fontWeight: 700, whiteSpace: "nowrap" }}>{r.requestNumber}</td>
+                    <td><StatusBadge status={r.priority} /></td>
+                    <td>
+                      {r.requester.fullName}
+                      <div style={{ fontSize: 12, color: "#64748b" }}>{r.college.code} / {r.department.name}</div>
+                    </td>
+                    <td>{r.purpose}</td>
+                    <td style={{ whiteSpace: "nowrap" }}>{r.totalEstimatedCost.toLocaleString()} ETB</td>
+                    <td><StatusBadge status={r.status} /></td>
+                    <td>{renderQuickButtons(r)}</td>
+                  </tr>
+                  {isOpen && selectedReq && (
+                    <tr>
+                      <td colSpan={7} style={{ padding: 0 }}>{renderInlineDetail(selectedReq)}</td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+
+      {/* Storekeeper "Insufficient Stock" Modal */}
+      {shortageModalReq && (
+        <div
+          onClick={() => setShortageModalReq(null)}
+          style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.5)", display: "grid", placeItems: "center", zIndex: 100, padding: 16 }}
+        >
+          <div onClick={(e) => e.stopPropagation()} style={{ background: "#fff", borderRadius: 12, maxWidth: 480, width: "100%", padding: 22, boxShadow: "0 20px 40px rgba(0,0,0,0.2)" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, color: "#c2410c", marginBottom: 8 }}>
+              <TriangleAlert size={20} />
+              <h3 style={{ margin: 0 }}>Insufficient Stock — {shortageModalReq.requestNumber}</h3>
+            </div>
+            <p style={{ fontSize: 13, color: "#475569" }}>
+              Central Store does not have enough stock to fulfill all requested items:
+            </p>
+            <ul style={{ fontSize: 13, paddingLeft: 18 }}>
+              {shortageModalReq.lines.map((l) => (
+                <li key={l.id}>
+                  <strong>{l.item.name}</strong>: Requested <strong>{l.quantityRequested}</strong>, In Store <strong>{l.item.currentStock}</strong>
+                </li>
+              ))}
+            </ul>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
+              <button onClick={() => setShortageModalReq(null)}>Cancel</button>
+              <button
+                onClick={() => handleStoreFulfill(shortageModalReq.id)}
+                style={{ background: "#ea580c", color: "#fff", border: "none" }}
+              >
+                Move to Procurement
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
