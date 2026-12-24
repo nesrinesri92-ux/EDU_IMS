@@ -1,4 +1,4 @@
-import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from "react";
+import { Component, useEffect,useRef, useState, type ErrorInfo, type ReactNode } from "react";
 import {
   LogOut, Users, Building2, ShieldAlert, UserCircle, LayoutDashboard,
   Package,Search, ArrowLeftRight, ClipboardList, ShoppingCart, Cpu, Bell, Clock, Truck, Wrench,
@@ -22,6 +22,7 @@ import AdminOrgPage from "./pages/AdminOrgPage";
 import AuditLogPage from "./pages/AuditLogPage";
 import AccountPage from "./pages/AccountPage";
 import { EduOfficialCrest } from "./components/EduEmblems";
+ import { ModalProvider } from "./context/ModalContext";
 type Tab =
   | "home" | "catalogue" | "assets" | "maintenance" | "requests"
   | "procurement" | "finance" | "supplierPortal" | "ledger" | "users" | "org" | "audit" | "account";
@@ -62,7 +63,18 @@ function Workspace() {
       })
       .catch(() => {});
   };
+const searchInputRef = useRef<HTMLInputElement | null>(null);
 
+useEffect(() => {
+  const onKeyDown = (e: KeyboardEvent) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      searchInputRef.current?.focus();
+    }
+  };
+  window.addEventListener("keydown", onKeyDown);
+  return () => window.removeEventListener("keydown", onKeyDown);
+}, []);
   useEffect(() => {
     loadBranding();
   }, []);
@@ -183,27 +195,27 @@ function Workspace() {
         </button>
       </aside>
        <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, background: "#f1f5f9" }}>
-        <header style={{ background: "#ffffff", borderBottom: "1px solid #e2e8f0", padding: "12px 28px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
-          <div style={{ fontSize: 13, color: "#475569" }}>
-            <strong style={{ color: "#0f172a" }}>
-              {user.supplier
-                ? `Vendor Portal • ${user.supplier.name}`
-                : user.department
-                ? `${user.college?.code} • ${user.department.name}`
-                : user.college
-                ? user.college.name
-                : "Central University Administration"}
-            </strong>
-          </div>
- <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
-         <strong style={{ color: "#0f172a", fontSize: 13 }}>
+        <header
+       style={{
+         background: "#0D1B2A",
+         borderBottom: "1px solid #1E293B",
+         padding: "11px 28px",
+         display: "flex",
+         justifyContent: "space-between",
+         alignItems: "center",
+         gap: 12,
+         color: "#FFFFFF",
+       }}
+     >
+       <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
+         <strong style={{ color: "#FFFFFF", fontSize: 13 }}>
            {user.supplier
              ? `Vendor Portal • ${user.supplier.name}`
              : user.department
              ? `${user.college?.code} • ${user.department.name}`
              : user.college
              ? user.college.name
-             : "Central University Administration"}
+             : "Ethiopian Defence University • Central Command"}
          </strong>
 
          {canSeeRequests && (
@@ -212,58 +224,102 @@ function Workspace() {
                e.preventDefault();
                setTab("requests");
              }}
-             style={{ display: "flex", alignItems: "center", border: "1px solid #cbd5e1", borderRadius: 8, padding: "2px 8px", background: "#f8fafc" }}
+             style={{
+               display: "flex",
+               alignItems: "center",
+               border: "1px solid #334155",
+               borderRadius: 8,
+               padding: "2px 10px",
+               background: "#162638",
+             }}
            >
-             <Search size={14} color="#64748b" />
+             <Search size={14} color="#94A3B8" />
              <input
+               ref={searchInputRef}
                placeholder="Search requests..."
                value={globalSearch}
                onChange={(e) => setGlobalSearch(e.target.value)}
-               style={{ border: "none", background: "transparent", boxShadow: "none", padding: "4px 6px", fontSize: 13, width: 160 }}
+               style={{
+                 border: "none",
+                 background: "transparent",
+                 color: "#FFFFFF",
+                 boxShadow: "none",
+                 padding: "4px 8px",
+                 fontSize: 13,
+                 width: 170,
+               }}
              />
+             <span style={{ fontSize: 10, fontFamily: "var(--font-mono)", color: "#94A3B8", border: "1px solid #334155", borderRadius: 4, padding: "1px 5px" }}>
+               Ctrl+K
+             </span>
            </form>
          )}
        </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, color: "#64748b", background: "#f8fafc", padding: "5px 10px", borderRadius: 999, border: "1px solid #e2e8f0" }}>
-              <Clock size={13} /> Auto-Lock: 15m
-            </span>
-            <button
-              onClick={() =>
-                setTab(
-                  supAlertCount > 0
-                    ? "supplierPortal"
-                    : finAlertCount > 0
-                    ? "finance"
-                    : reqAlertCount > 0
-                    ? "requests"
-                    : procAlertCount > 0
-                    ? "procurement"
-                    : "home"
-                )
-              }
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-                background: totalAlerts > 0 ? "#fef3c7" : "#f8fafc",
-                borderColor: totalAlerts > 0 ? "#fcd34d" : "#e2e8f0",
-                color: totalAlerts > 0 ? "#92400e" : "#475569",
-              }}
-            >
-              <Bell size={14} />
-              {totalAlerts > 0 ? `${totalAlerts} Pending Action(s)` : "No Alerts"}
-              <button
+
+       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+         <span
+           style={{
+             display: "inline-flex",
+             alignItems: "center",
+             gap: 5,
+             fontSize: 12,
+             color: "#CBD5E1",
+             background: "#162638",
+             padding: "5px 10px",
+             borderRadius: 999,
+             border: "1px solid #334155",
+           }}
+         >
+           <Clock size={13} /> Auto-Lock: 15m
+         </span>
+
+         <button
+           onClick={() =>
+             setTab(
+               supAlertCount > 0
+                 ? "supplierPortal"
+                 : finAlertCount > 0
+                 ? "finance"
+                 : reqAlertCount > 0
+                 ? "requests"
+                 : procAlertCount > 0
+                 ? "procurement"
+                 : "home"
+             )
+           }
+           style={{
+             display: "inline-flex",
+             alignItems: "center",
+             gap: 6,
+             fontSize: 13,
+             background: totalAlerts > 0 ? "#F1C40F" : "#162638",
+             borderColor: totalAlerts > 0 ? "#F1C40F" : "#334155",
+             color: totalAlerts > 0 ? "#0D1B2A" : "#E2E8F0",
+             fontWeight: 600,
+           }}
+         >
+           <Bell size={14} />
+           {totalAlerts > 0 ? `${totalAlerts} Alerts` : "Inbox Clear"}
+         </button>
+
+         <button
            onClick={() => setTab("account")}
-           style={{ display: "inline-flex", alignItems: "center", gap: 7, padding: "4px 10px", background: "#f8fafc" }}
+           style={{
+             display: "inline-flex",
+             alignItems: "center",
+             gap: 7,
+             padding: "4px 10px",
+             background: "#162638",
+             borderColor: "#334155",
+             color: "#FFFFFF",
+           }}
            title="Open My Profile"
          >
            <UserAvatar fullName={user.fullName} avatarUrl={user.avatarUrl} size={22} />
            <span style={{ fontSize: 12, fontWeight: 600 }}>{user.username}</span>
          </button>
-            </button>
-          </div>
-        </header>
+       </div>
+     </header>
 
         <main style={{ flex: 1, padding: 28 }}>
           <div style={{ maxWidth: 1280, margin: "0 auto", background: "#ffffff", borderRadius: 14, padding: 26, border: "1px solid #e2e8f0", boxShadow: "0 4px 16px rgba(15, 23, 42, 0.04)" }}>
@@ -326,9 +382,11 @@ export default function App() {
   return (
     <ErrorBoundary>
       <ToastProvider>
-        <AuthProvider>
-          <AppGate />
-        </AuthProvider>
+        <ModalProvider>
+          <AuthProvider>
+            <AppGate />
+          </AuthProvider>
+        </ModalProvider>
       </ToastProvider>
     </ErrorBoundary>
   );

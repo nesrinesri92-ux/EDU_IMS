@@ -3,6 +3,8 @@ import { Truck, CheckCircle2, X, Send, Bell } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { useToast } from "../context/ToastContext";
 import StatusBadge from "../components/StatusBadge";
+import { useModal } from "../context/ModalContext";
+
 interface OrderMessage {
   id: string;
   message: string;
@@ -39,6 +41,7 @@ export default function SupplierPortalPage() {
   const [openMsgPoId, setOpenMsgPoId] = useState<string | null>(null);
   const [messages, setMessages] = useState<OrderMessage[]>([]);
   const [newMsg, setNewMsg] = useState("");
+ const modal = useModal();
 
   const [dispatchingPoId, setDispatchingPoId] = useState<string | null>(null);
   const [carType, setCarType] = useState("");
@@ -134,24 +137,6 @@ export default function SupplierPortalPage() {
     }
   };
 
-  const reportPaymentMissing = async (po: SupplierPo) => {
-    const note = window.prompt(
-      "Tell Finance & Procurement that payment was not received:",
-      "Payment not received in our account yet. Please send payment."
-    );
-    if (!note) return;
-    try {
-      await apiFetch(`/api/suppliers/portal/orders/${po.id}/unpaid`, {
-        method: "POST",
-        body: JSON.stringify({ note }),
-      });
-      toast.error("Alert sent to Finance & Procurement requesting payment!");
-      await load();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed");
-    }
-  };
-
   const submitDispatch = async (e: FormEvent, poId: string) => {
     e.preventDefault();
     try {
@@ -176,28 +161,100 @@ export default function SupplierPortalPage() {
       toast.error(error instanceof Error ? error.message : "Dispatch failed");
     }
   };
-
-  const confirmAvailable = async (po: SupplierPo) => {
-    const note = window.prompt(
-      `Confirm stock availability for ${po.poNumber} and ask Finance to send payment:`,
-      "Item is available in our stock — please ask Finance to transfer payment."
-    );
-    if (note === null) return;
-    try {
-      await apiFetch(`/api/suppliers/portal/orders/${po.id}/confirm-available`, {
-        method: "POST",
-        body: JSON.stringify({ note }),
-      });
-      toast.success(`Confirmed availability for ${po.poNumber}! Sent to Finance.`);
-      await load();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed");
-    }
-  };
-
-  function rejectOrder(po: SupplierPo): void {
-    void rejectNotAvailable(po);
+ const confirmAvailable = async (po: SupplierPo) => {
+  const res = await modal.prompt({
+    title: `Confirm Stock Availability — ${po.poNumber}`,
+    message: "Confirm items are available in your stock and request Finance payment.",
+    tone: "success",
+    confirmLabel: "Available — Ask Payment",
+    fields: [
+      { name: "note", label: "Availability Note", type: "textarea", defaultValue: "Item is available in our stock — please ask Finance to transfer payment.", required: true },
+    ],
+  });
+  if (!res) return;
+  try {
+    await apiFetch(`/api/suppliers/portal/orders/${po.id}/confirm-available`, {
+      method: "POST",
+      body: JSON.stringify({ note: res.note }),
+    });
+    toast.success(`Confirmed availability for ${po.poNumber}!`);
+    await load();
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : "Failed");
   }
+};
+
+const acknowledge = async (po: SupplierPo) => {
+  const defaultDate = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+  const res = await modal.prompt({
+    title: `Set Delivery ETA — ${po.poNumber}`,
+    tone: "primary",
+    confirmLabel: "Save ETA",
+    fields: [
+      { name: "expectedDeliveryDate", label: "Expected Delivery Date", type: "date", defaultValue: defaultDate, required: true },
+      { name: "dispatchNote", label: "Confirmation Note", defaultValue: "Order confirmed, preparing delivery.", required: true },
+    ],
+  });
+  if (!res) return;
+  try {
+    await apiFetch(`/api/suppliers/portal/orders/${po.id}/acknowledge`, {
+      method: "POST",
+      body: JSON.stringify(res),
+    });
+    toast.success(`Updated ETA for ${po.poNumber}.`);
+    await load();
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : "Failed");
+  }
+};
+
+const requestPayment = async (po: SupplierPo) => {
+  const res = await modal.prompt({
+    title: `Report Payment Not Received — ${po.poNumber}`,
+    message: "Send an urgent payment request to University Procurement and Finance.",
+    tone: "warning",
+    confirmLabel: "Send Payment Request",
+    fields: [
+      { name: "note", label: "Message", type: "textarea", defaultValue: "Payment has not reached our account yet — please send transfer.", required: true },
+    ],
+  });
+  if (!res) return;
+  try {
+    await apiFetch(`/api/suppliers/portal/orders/${po.id}/request-payment`, {
+      method: "POST",
+      body: JSON.stringify({ note: res.note }),
+    });
+    toast.success("Payment request sent to Procurement & Finance!");
+    await load();
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : "Failed");
+  }
+};
+
+const rejectOrder = async (po: SupplierPo) => {
+  const res = await modal.prompt({
+    title: `Reject Order — ${po.poNumber}`,
+    message: "Tell Procurement why this order cannot be fulfilled.",
+    tone: "danger",
+    confirmLabel: "Reject Order",
+    fields: [
+      { name: "reason", label: "Reason (e.g. Not Available)", type: "textarea", defaultValue: "Requested item is not available in our stock.", required: true, minLength: 3 },
+    ],
+  });
+  if (!res) return;
+  try {
+    await apiFetch(`/api/suppliers/portal/orders/${po.id}/reject`, {
+      method: "POST",
+      body: JSON.stringify({ reason: res.reason }),
+    });
+    toast.success(`Order ${po.poNumber} rejected. Procurement notified.`);
+    await load();
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : "Reject failed");
+  }
+};
+
+ 
 
   return (
     <div>
@@ -265,9 +322,14 @@ export default function SupplierPortalPage() {
               </table>
 
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
-                {["PENDING_SUPPLIER_CHECK", "ORDERED", "DELIVERY_REQUESTED", "PARTIALLY_RECEIVED"].includes(po.status) && (
+                {po.status === "PENDING_SUPPLIER_CHECK" && (
                   <button onClick={() => confirmAvailableAndSetEta(po)} style={{ background: "#1d4ed8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 5 }}>
                     <CheckCircle2 size={14} /> Confirm Available & Set ETA
+                  </button>
+                )}
+                {["ORDERED", "DELIVERY_REQUESTED", "PARTIALLY_RECEIVED"].includes(po.status) && (
+                  <button onClick={() => acknowledge(po)} style={{ background: "#1d4ed8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 5 }}>
+                    <CheckCircle2 size={14} /> Set Delivery ETA
                   </button>
                 )}
                      {po.status === "PENDING_SUPPLIER_CHECK" && (
@@ -289,7 +351,7 @@ export default function SupplierPortalPage() {
                       <Truck size={14} /> Deliver (Car & Info)
                     </button>
                     <button
-                      onClick={() => reportPaymentMissing(po)}
+                      onClick={() => requestPayment(po)}
                       style={{ background: "#d97706", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 5 }}
                     >
                       <Bell size={14} /> Not Paid / Request Payment

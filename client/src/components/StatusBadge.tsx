@@ -1,84 +1,87 @@
-const STYLE_MAP: Record<string, { bg: string; fg: string; border: string; dot?: string; label?: string }> = {
-  PENDING_ADMIN_PURCHASE: { bg: "#fef3c7", fg: "#92400e", border: "#fde68a", dot: "#d97706", label: "Ask Admin Purchase" },
-  ADMIN_APPROVED_FOR_PO: { bg: "#dcfce7", fg: "#166534", border: "#bbf7d0", dot: "#16a34a", label: "Admin Approved PO" },
-  // Requests
-  PENDING_DEPT_HEAD: { bg: "#fef3c7", fg: "#92400e", border: "#fde68a", label: "Pending Dept Head" },
-  PENDING_COLLEGE: { bg: "#fef3c7", fg: "#92400e", border: "#fde68a", label: "Pending College" },
-  PENDING_UNIVERSITY: { bg: "#fef3c7", fg: "#92400e", border: "#fde68a", label: "Pending University" },
-  CHANGES_REQUESTED: { bg: "#ffedd5", fg: "#9a3412", border: "#fed7aa", label: "Changes Requested" },
- APPROVED_FOR_STORE: { bg: "#dcfce7", fg: "#166534", border: "#86efac", dot: "#16a34a", label: "Approved for Store" },
-  AWAITING_PROCUREMENT: { bg: "#ffedd5", fg: "#9a3412", border: "#fdba74", dot: "#ea580c", label: "Awaiting Procurement" },
-  PENDING_FINANCE: { bg: "#dbeafe", fg: "#1e40af", border: "#93c5fd", dot: "#2563eb", label: "Pending Finance" },
-  FUNDS_TRANSFERRED: { bg: "#ccfbf1", fg: "#115e59", border: "#5eead4", dot: "#0d9488", label: "Funds Transferred" },
-  ORDERED: { bg: "#f3e8ff", fg: "#6b21a8", border: "#d8b4fe", dot: "#9333ea", label: "Ordered" },
-  SUPPLIER_DELIVERED: { bg: "#dcfce7", fg: "#166534", border: "#86efac", dot: "#16a34a", label: "Delivered" },
-  COMPLETED: { bg: "#166534", fg: "#ffffff", border: "#14532d", dot: "#bbf7d0", label: "Completed" },
-  PAYMENT_AND_DRIVER: { bg: "#e0e7ff", fg: "#3730a3", border: "#c7d2fe", label: "Payment & Driver" },
-  PARTIALLY_ISSUED: { bg: "#e0e7ff", fg: "#3730a3", border: "#c7d2fe", label: "Partially Issued" },
- // AWAITING_PROCUREMENT: { bg: "#f3e8ff", fg: "#6b21a8", border: "#e9d5ff", label: "Awaiting Procurement" },
-  READY_FOR_ISSUE: { bg: "#cffafe", fg: "#155e75", border: "#a5f3fc", label: "Ready for Issue" },
-  ISSUED_PENDING_CONFIRMATION: { bg: "#dbeafe", fg: "#1e3a8a", border: "#bfdbfe", label: "Confirm Receipt" },
-//  COMPLETED: { bg: "#dcfce7", fg: "#166534", border: "#bbf7d0", label: "Completed" },
-  HELD_NO_BUDGET: { bg: "#fee2e2", fg: "#991b1b", border: "#fecaca", label: "Held (No Budget)" },
-  REJECTED: { bg: "#fee2e2", fg: "#991b1b", border: "#fecaca", label: "Rejected" },
-  CANCELLED: { bg: "#f1f5f9", fg: "#475569", border: "#cbd5e1", label: "Cancelled" },
+const STYLE_MAP: Record<string, { bg: string; fg: string; border: string; dot: string; label: string }> = {
+  // Pending Approvals — Yellow #F1C40F
+  PENDING_DEPT_HEAD: { bg: "#FEF9C3", fg: "#713F12", border: "#F1C40F", dot: "#F1C40F", label: "Pending Dept Head" },
+  PENDING_COLLEGE: { bg: "#FEF9C3", fg: "#713F12", border: "#F1C40F", dot: "#F1C40F", label: "Pending College" },
+  PENDING_UNIVERSITY: { bg: "#FEF9C3", fg: "#713F12", border: "#F1C40F", dot: "#F1C40F", label: "Pending University" },
+  PENDING_ADMIN_PURCHASE: { bg: "#FEF9C3", fg: "#713F12", border: "#F1C40F", dot: "#F1C40F", label: "Ask Admin Purchase" },
 
-  // Assets
-  AVAILABLE: { bg: "#dcfce7", fg: "#166534", border: "#bbf7d0", label: "Available" },
-  ISSUED: { bg: "#dbeafe", fg: "#1e40af", border: "#bfdbfe", label: "Issued" },
-  MAINTENANCE: { bg: "#ffedd5", fg: "#9a3412", border: "#fed7aa", label: "Maintenance" },
-  RETIRED: { bg: "#f1f5f9", fg: "#475569", border: "#cbd5e1", label: "Retired" },
+  // Store & Fulfilled — Green #2ECC71 / Dark Green #1E8449
+  APPROVED_FOR_STORE: { bg: "#DCFCE7", fg: "#14532D", border: "#2ECC71", dot: "#2ECC71", label: "Approved for Store" },
+  ADMIN_APPROVED_FOR_PO: { bg: "#DCFCE7", fg: "#14532D", border: "#2ECC71", dot: "#2ECC71", label: "Admin Approved PO" },
+  READY_FOR_ISSUE: { bg: "#DCFCE7", fg: "#14532D", border: "#2ECC71", dot: "#2ECC71", label: "Ready for Issue" },
+  ISSUED_PENDING_CONFIRMATION: { bg: "#DBEAFE", fg: "#1E3A8A", border: "#1A73E8", dot: "#1A73E8", label: "Confirm Receipt" },
+  COMPLETED: { bg: "#1E8449", fg: "#FFFFFF", border: "#1E8449", dot: "#2ECC71", label: "Completed" },
 
-  // Purchase Orders (Complete)
-  DRAFT: { bg: "#f1f5f9", fg: "#475569", border: "#cbd5e1", label: "Draft" },
-  PENDING_SUPPLIER_CHECK: { bg: "#ffedd5", fg: "#9a3412", border: "#fed7aa", label: "Supplier Check" },
- // PENDING_FINANCE: { bg: "#fef3c7", fg: "#92400e", border: "#fde68a", label: "Pending Finance" },
- // FUNDS_TRANSFERRED: { bg: "#dcfce7", fg: "#166534", border: "#bbf7d0", label: "Funds Transferred" },
- // ORDERED: { bg: "#dbeafe", fg: "#1e40af", border: "#bfdbfe", label: "Ordered" },
-  PAYMENT_UNVERIFIED: { bg: "#fee2e2", fg: "#991b1b", border: "#fecaca", label: "Payment Unverified" },
-  DELIVERY_REQUESTED: { bg: "#e0f2fe", fg: "#075985", border: "#bae6fd", label: "Delivery Requested" },
- // SUPPLIER_DELIVERED: { bg: "#cffafe", fg: "#155e75", border: "#a5f3fc", label: "Supplier Delivered" },
-  PARTIALLY_RECEIVED: { bg: "#e0e7ff", fg: "#3730a3", border: "#c7d2fe", label: "Partially Received" },
-  RECEIVED: { bg: "#dcfce7", fg: "#166534", border: "#bbf7d0", label: "Received" },
-  SUPPLIER_REJECTED: { bg: "#fee2e2", fg: "#991b1b", border: "#fecaca", label: "Supplier Rejected" },
-  SUPPLIER_UNAVAILABLE: { bg: "#fee2e2", fg: "#991b1b", border: "#fecaca", label: "Supplier Unavailable" },
+  // Attention / Procurement — Orange #E67E22
+  CHANGES_REQUESTED: { bg: "#FFEDD5", fg: "#7C2D12", border: "#E67E22", dot: "#E67E22", label: "Changes Requested" },
+  AWAITING_PROCUREMENT: { bg: "#FFEDD5", fg: "#7C2D12", border: "#E67E22", dot: "#E67E22", label: "Awaiting Procurement" },
+  PARTIALLY_ISSUED: { bg: "#FFEDD5", fg: "#7C2D12", border: "#E67E22", dot: "#E67E22", label: "Partially Issued" },
+  PENDING_SUPPLIER_CHECK: { bg: "#FFEDD5", fg: "#7C2D12", border: "#E67E22", dot: "#E67E22", label: "Supplier Check" },
 
-  // Maintenance
-  OPEN: { bg: "#fef3c7", fg: "#92400e", border: "#fde68a", label: "Open" },
-  IN_PROGRESS: { bg: "#dbeafe", fg: "#1e40af", border: "#bfdbfe", label: "In Progress" },
-  IN_REPAIR: { bg: "#fef3c7", fg: "#92400e", border: "#fde68a", label: "In Repair" },
-  FIXED: { bg: "#cffafe", fg: "#155e75", border: "#a5f3fc", label: "Fixed" },
-  RETURNED: { bg: "#dcfce7", fg: "#166534", border: "#bbf7d0", label: "Returned" },
+  // Finance — Blue #1A73E8 & Teal #1ABC9C
+  PENDING_FINANCE: { bg: "#DBEAFE", fg: "#1E3A8A", border: "#1A73E8", dot: "#1A73E8", label: "Pending Finance" },
+  FUNDS_TRANSFERRED: { bg: "#CCFBF1", fg: "#115E59", border: "#1ABC9C", dot: "#1ABC9C", label: "Funds Transferred" },
+  PAYMENT_AND_DRIVER: { bg: "#DBEAFE", fg: "#1E3A8A", border: "#1A73E8", dot: "#1A73E8", label: "Payment & Driver" },
+
+  // Supplier / Ordered — Purple #9B59B6 & Green #2ECC71
+  ORDERED: { bg: "#F3E8FF", fg: "#581C87", border: "#9B59B6", dot: "#9B59B6", label: "Ordered" },
+  DELIVERY_REQUESTED: { bg: "#F3E8FF", fg: "#581C87", border: "#9B59B6", dot: "#9B59B6", label: "Delivery Requested" },
+  PARTIALLY_RECEIVED: { bg: "#F3E8FF", fg: "#581C87", border: "#9B59B6", dot: "#9B59B6", label: "Partially Received" },
+  SUPPLIER_DELIVERED: { bg: "#DCFCE7", fg: "#14532D", border: "#2ECC71", dot: "#2ECC71", label: "Delivered" },
+  RECEIVED: { bg: "#1E8449", fg: "#FFFFFF", border: "#1E8449", dot: "#2ECC71", label: "Received" },
+
+  // Rejected / Error — Red #E74C3C
+  REJECTED: { bg: "#FEE2E2", fg: "#7F1D1D", border: "#E74C3C", dot: "#E74C3C", label: "Rejected" },
+  PAYMENT_UNVERIFIED: { bg: "#FEE2E2", fg: "#7F1D1D", border: "#E74C3C", dot: "#E74C3C", label: "Payment Unverified" },
+  SUPPLIER_UNAVAILABLE: { bg: "#FEE2E2", fg: "#7F1D1D", border: "#E74C3C", dot: "#E74C3C", label: "Supplier Unavailable" },
+  SUPPLIER_REJECTED: { bg: "#FEE2E2", fg: "#7F1D1D", border: "#E74C3C", dot: "#E74C3C", label: "Supplier Rejected" },
+  CANCELLED: { bg: "#E5E7EB", fg: "#4F5B67", border: "#D1D5DB", dot: "#4F5B67", label: "Cancelled" },
+  DRAFT: { bg: "#E5E7EB", fg: "#4F5B67", border: "#D1D5DB", dot: "#4F5B67", label: "Draft" },
+
+  // Assets & Maintenance
+  AVAILABLE: { bg: "#DCFCE7", fg: "#14532D", border: "#2ECC71", dot: "#2ECC71", label: "Available" },
+  ISSUED: { bg: "#DBEAFE", fg: "#1E3A8A", border: "#1A73E8", dot: "#1A73E8", label: "Issued" },
+  MAINTENANCE: { bg: "#FFEDD5", fg: "#7C2D12", border: "#E67E22", dot: "#E67E22", label: "Maintenance" },
+  RETIRED: { bg: "#E5E7EB", fg: "#4F5B67", border: "#D1D5DB", dot: "#4F5B67", label: "Retired" },
+  OPEN: { bg: "#FEF9C3", fg: "#713F12", border: "#F1C40F", dot: "#F1C40F", label: "Open" },
+  IN_PROGRESS: { bg: "#DBEAFE", fg: "#1E3A8A", border: "#1A73E8", dot: "#1A73E8", label: "In Progress" },
+  IN_REPAIR: { bg: "#FFEDD5", fg: "#7C2D12", border: "#E67E22", dot: "#E67E22", label: "In Repair" },
+  FIXED: { bg: "#CCFBF1", fg: "#115E59", border: "#1ABC9C", dot: "#1ABC9C", label: "Fixed" },
+  RETURNED: { bg: "#1E8449", fg: "#FFFFFF", border: "#1E8449", dot: "#2ECC71", label: "Returned" },
 
   // Priority
-  URGENT: { bg: "#fee2e2", fg: "#991b1b", border: "#fecaca", label: "URGENT" },
-  NORMAL: { bg: "#f1f5f9", fg: "#334155", border: "#cbd5e1", label: "Normal" },
-  LOW: { bg: "#f8fafc", fg: "#64748b", border: "#e2e8f0", label: "Low" },
+  URGENT: { bg: "#FEE2E2", fg: "#7F1D1D", border: "#E74C3C", dot: "#E74C3C", label: "URGENT" },
+  NORMAL: { bg: "#E5E7EB", fg: "#374151", border: "#D1D5DB", dot: "#4F5B67", label: "Normal" },
+  LOW: { bg: "#F9FAFB", fg: "#6B7280", border: "#E5E7EB", dot: "#6B7280", label: "Low" },
 };
 
 export default function StatusBadge({ status }: { status: string }) {
   const s = STYLE_MAP[status] ?? {
-    bg: "#f1f5f9",
-    fg: "#334155",
-    border: "#cbd5e1",
+    bg: "#E5E7EB",
+    fg: "#374151",
+    border: "#D1D5DB",
+    dot: "#4F5B67",
     label: status.replaceAll("_", " "),
   };
 
   return (
     <span
       style={{
-        display: "inline-block",
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 6,
         padding: "3px 10px",
         borderRadius: 999,
-        fontSize: 11,
-        fontWeight: 700,
+        fontSize: 12,
+        fontWeight: 600,
         background: s.bg,
         color: s.fg,
         border: `1px solid ${s.border}`,
         whiteSpace: "nowrap",
       }}
     >
-      {s.label ?? status}
+      <span style={{ width: 7, height: 7, borderRadius: "50%", background: s.dot, flexShrink: 0 }} />
+      {s.label}
     </span>
   );
 }

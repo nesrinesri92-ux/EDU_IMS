@@ -4,7 +4,7 @@ import { apiFetch } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import StatusBadge from "../components/StatusBadge";
-
+import {useModal}from "../context/ModalContext";
 interface CollegeBudgetRow {
   id: string;
   code: string;
@@ -48,7 +48,7 @@ export default function FinancePage() {
   const [colleges, setColleges] = useState<CollegeBudgetRow[]>([]);
   const [orders, setOrders] = useState<PendingPoRow[]>([]);
   const [transactions, setTransactions] = useState<BudgetTxn[]>([]);
-
+ const modal = useModal();
   const loadAll = async () => {
     try {
       const [cRes, oRes, tRes] = await Promise.all([
@@ -67,49 +67,60 @@ export default function FinancePage() {
   useEffect(() => {
     loadAll();
   }, []);
+const allocateBudget = async (col: CollegeBudgetRow) => {
+  const res = await modal.prompt({
+    title: `Allocate Budget — ${col.code}`,
+    message: `Add funds to ${col.name}.`,
+    tone: "success",
+    confirmLabel: "Allocate Funds",
+    fields: [
+      { name: "amount", label: "Amount (ETB)", type: "number", defaultValue: "100000", required: true },
+      { name: "description", label: "Allocation Note", defaultValue: `Budget allocation for ${col.code}`, required: true },
+    ],
+  });
+  if (!res) return;
+  try {
+    await apiFetch(`/api/org/colleges/${col.id}/budget`, {
+      method: "POST",
+      body: JSON.stringify({ amount: Number(res.amount), description: res.description }),
+    });
+    toast.success(`Allocated ${Number(res.amount).toLocaleString()} ETB to ${col.code}.`);
+    await loadAll();
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : "Budget allocation failed");
+  }
+};
 
-  const allocateBudget = async (col: CollegeBudgetRow) => {
-    const raw = window.prompt(`Amount (ETB) to allocate to ${col.code} (${col.name}):`, "100000");
-    if (!raw) return;
-    const description = window.prompt("Budget allocation note:", `Additional allocation for ${col.code}`);
-    if (!description) return;
-    try {
-      await apiFetch(`/api/org/colleges/${col.id}/budget`, {
+const demoTransferFunds = async (po: PendingPoRow) => {
+  const linkedCollegeId =
+    po.lines.find((l) => l.requestLine?.request.collegeId)?.requestLine?.request.collegeId ??
+    colleges[0]?.id ??
+    null;
+  const res = await modal.prompt({
+    title: `Transfer Funds (Demo) — ${po.poNumber}`,
+    message: `Transfer ${po.totalCost.toLocaleString()} ETB to Procurement for ${po.supplier.name}.`,
+    tone: "primary",
+    confirmLabel: "Confirm Transfer to Procurement",
+    fields: [
+      { name: "note", label: "Transfer Reference Note", defaultValue: "Approved and transferred via University Finance", required: true },
+    ],
+  });
+  if (!res) return;
+
+  try {
+    const out = await apiFetch<{ transferRef: string }>(
+      `/api/procurement/orders/${po.id}/finance-transfer`,
+      {
         method: "POST",
-        body: JSON.stringify({ amount: Number(raw), description }),
-      });
-      toast.success(`Allocated ${Number(raw).toLocaleString()} ETB to ${col.code}.`);
-      await loadAll();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Budget allocation failed");
-    }
-  };
-
-  const demoTransferFunds = async (po: PendingPoRow) => {
-    const linkedCollegeId =
-      po.lines.find((l) => l.requestLine?.request.collegeId)?.requestLine?.request.collegeId ??
-      colleges[0]?.id ??
-      null;
-    const note = window.prompt(
-      `Confirm DEMO Bank Transfer of ${po.totalCost.toLocaleString()} ETB to ${po.supplier.name}:`,
-      "Approved and transferred via University Finance"
+        body: JSON.stringify({ collegeId: linkedCollegeId, note: res.note }),
+      }
     );
-    if (note === null) return;
-
-    try {
-      const res = await apiFetch<{ transferRef: string }>(
-        `/api/procurement/orders/${po.id}/finance-transfer`,
-        {
-          method: "POST",
-          body: JSON.stringify({ collegeId: linkedCollegeId, note }),
-        }
-      );
-      toast.success(`Funds transferred (Ref: ${res.transferRef})! Procurement can now place order.`);
-      await loadAll();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Transfer failed");
-    }
-  };
+    toast.success(`Funds transferred (Ref: ${out.transferRef})!`);
+    await loadAll();
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : "Transfer failed");
+  }
+};
 
   const pendingFinancePos = orders.filter((o) => o.status === "PENDING_FINANCE" || o.status === "DRAFT");
 

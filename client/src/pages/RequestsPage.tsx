@@ -7,7 +7,7 @@ import StatusBadge from "../components/StatusBadge";
 import RequestStepper from "../components/RequestStepper";
 import VerticalTimeline from "../components/VerticalTimeline";
 import type { AssetRecord, ItemRecord } from "../types";
-
+import { useModal } from "../context/ModalContext";
 interface RequestLineItem {
   id: string;
   itemId: string;
@@ -65,7 +65,7 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
   const [onlyMyAction, setOnlyMyAction] = useState(false);
   const [viewMode, setViewMode] = useState<"cards" | "table">("cards");
   const [searchFilter, setSearchFilter] = useState(externalSearch);
-
+const modal = useModal();
   // Storekeeper "Insufficient Stock" modal state
   const [shortageModalReq, setShortageModalReq] = useState<RequestRecord | null>(null);
 
@@ -129,7 +129,7 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
       setPickItemId(filteredItems[0].id);
     }
   }, [itemSearch]);
-
+  
   const needsMyAction = (r: RequestRecord): boolean => {
     if (!user) return false;
     if (r.status === "PENDING_DEPT_HEAD" && user.role === "DEPT_HEAD") return true;
@@ -200,28 +200,135 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
       toast.error(error instanceof Error ? error.message : "Failed to submit request");
     }
   };
+const handleDecision = async (reqId: string, action: "APPROVE" | "RETURN" | "REJECT") => {
+  let comment = "";
+  if (action === "REJECT" || action === "RETURN") {
+    const res = await modal.prompt({
+      title: action === "REJECT" ? "Reject Request" : "Return Request for Changes",
+      message:
+        action === "REJECT"
+          ? "Please provide a clear reason for rejecting this request."
+          : "Explain what the requester should update before resubmitting.",
+      tone: action === "REJECT" ? "danger" : "warning",
+      confirmLabel: action === "REJECT" ? "Reject Request" : "Return to Staff",
+      fields: [
+        {
+          name: "comment",
+          label: action === "REJECT" ? "Rejection Reason" : "Required Changes",
+          type: "textarea",
+          placeholder: "Enter details (min 3 characters)...",
+          required: true,
+          minLength: 3,
+        },
+      ],
+    });
+    if (!res) return;
+    comment = res.comment;
+  }
 
-  const handleDecision = async (reqId: string, action: "APPROVE" | "RETURN" | "REJECT") => {
-    let comment = "";
-    if (action === "REJECT") {
-      comment = window.prompt("Enter mandatory rejection reason:") ?? "";
-      if (!comment) return;
-    } else if (action === "RETURN") {
-      comment = window.prompt("Explain what changes are needed:") ?? "";
-      if (!comment) return;
-    }
+  try {
+    await apiFetch(`/api/requests/${reqId}/act`, {
+      method: "POST",
+      body: JSON.stringify({ action, comment: comment || undefined }),
+    });
+    toast.success(`Request ${action.toLowerCase()} recorded.`);
+    await loadAll();
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : "Action failed");
+  }
+};
+  
+const handlePaymentDriver = async (reqId: string) => {
+  const res = await modal.prompt({
+    title: "Payment & Driver Dispatch",
+    message: "Enter handover payment reference and delivery driver details.",
+    tone: "success",
+    confirmLabel: "Dispatch to Requester",
+    fields: [
+      { name: "paymentReference", label: "Payment / Handover Ref", defaultValue: "PAY-INTERNAL-001", required: true },
+      { name: "driverName", label: "Driver / Messenger Name", defaultValue: "Central Store Courier", required: true },
+      { name: "driverPlate", label: "Vehicle Plate / ID", defaultValue: "UNI-VAN-01", required: true },
+    ],
+  });
+  if (!res) return;
 
-    try {
-      await apiFetch(`/api/requests/${reqId}/act`, {
-        method: "POST",
-        body: JSON.stringify({ action, comment: comment || undefined }),
-      });
-      toast.success(`Request ${action.toLowerCase()} recorded.`);
-      await loadAll();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Action failed");
-    }
-  };
+  try {
+    await apiFetch(`/api/requests/${reqId}/payment-driver`, {
+      method: "POST",
+      body: JSON.stringify(res),
+    });
+    toast.success("Dispatched to requester for confirmation.");
+    await loadAll();
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : "Dispatch failed");
+  }
+};
+
+const adminPurchaseDecision = async (reqId: string, approve: boolean) => {
+  let comment: string | undefined;
+  if (!approve) {
+    const res = await modal.prompt({
+      title: "Reject Purchase Request",
+      tone: "danger",
+      confirmLabel: "Reject Purchase",
+      fields: [
+        { name: "comment", label: "Rejection Reason", type: "textarea", required: true, minLength: 3 },
+      ],
+    });
+    if (!res) return;
+    comment = res.comment;
+  }
+  try {
+    await apiFetch(`/api/requests/${reqId}/admin-purchase-decision`, {
+      method: "POST",
+      body: JSON.stringify({ approve, comment }),
+    });
+    toast.success(approve ? "Approved for Procurement PO!" : "Purchase rejected.");
+    await loadAll();
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : "Failed");
+  }
+};
+
+const handleCancel = async (reqId: string) => {
+  const ok = await modal.confirm({
+    title: "Cancel Request?",
+    message: "Are you sure you want to cancel this request? This cannot be undone.",
+    confirmLabel: "Yes, Cancel Request",
+    tone: "danger",
+  });
+  if (!ok) return;
+  try {
+    await apiFetch(`/api/requests/${reqId}/cancel`, { method: "POST" });
+    toast.success("Request cancelled.");
+    await loadAll();
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : "Cancel failed");
+  }
+};
+
+const updateSkipThreshold = async () => {
+  const res = await modal.prompt({
+    title: "Configure Small-Request Auto-Skip Limit",
+    message: "Consumable requests at or below this ETB amount skip College & University approval.",
+    confirmLabel: "Save Limit",
+    fields: [
+      { name: "limit", label: "Max Cost (ETB)", type: "number", defaultValue: String(smallMaxCost), required: true },
+    ],
+  });
+  if (!res) return;
+  try {
+    await apiFetch("/api/requests/settings", {
+      method: "PATCH",
+      body: JSON.stringify({ smallRequestMaxCost: Number(res.limit) }),
+    });
+    toast.success("Skip threshold updated.");
+    await loadAll();
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : "Update failed");
+  }
+};
+  
 
   const handleStoreFulfill = async (reqId: string) => {
     try {
@@ -248,20 +355,7 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
     }
   };
 
-  const adminPurchaseDecision = async (reqId: string, approve: boolean) => {
-    const comment = approve ? undefined : window.prompt("Rejection reason:") ?? undefined;
-    if (!approve && !comment) return;
-    try {
-      await apiFetch(`/api/requests/${reqId}/admin-purchase-decision`, {
-        method: "POST",
-        body: JSON.stringify({ approve, comment }),
-      });
-      toast.success(approve ? "Approved for Procurement PO!" : "Purchase rejected.");
-      await loadAll();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed");
-    }
-  };
+   
 
   const handleConfirmReceipt = async (reqId: string) => {
     try {
@@ -273,31 +367,9 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
     }
   };
 
-  const handleCancel = async (reqId: string) => {
-    if (!window.confirm("Cancel this request?")) return;
-    try {
-      await apiFetch(`/api/requests/${reqId}/cancel`, { method: "POST" });
-      toast.success("Request cancelled.");
-      await loadAll();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Cancel failed");
-    }
-  };
+ 
 
-  const updateSkipThreshold = async () => {
-    const val = window.prompt("Max cost (ETB) for small consumables to skip College & University approval:", String(smallMaxCost));
-    if (!val) return;
-    try {
-      await apiFetch("/api/requests/settings", {
-        method: "PATCH",
-        body: JSON.stringify({ smallRequestMaxCost: Number(val) }),
-      });
-      toast.success("Skip threshold updated.");
-      await loadAll();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Update failed");
-    }
-  };
+  
 
   const renderQuickButtons = (r: RequestRecord) => {
     const canApproveNow =
@@ -336,6 +408,15 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
             style={{ whiteSpace: "nowrap", background: hasShortage ? "#ea580c" : "#1d4ed8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 4 }}
           >
             <PackageCheck size={13} /> {hasShortage ? "Stock Check / Shortage" : needsSerialPick ? "Pick Serials & Issue" : "Issue Stock"}
+          </button>
+        )}
+
+        {isStore && r.status === "PAYMENT_AND_DRIVER" && (
+          <button
+            onClick={() => handlePaymentDriver(r.id)}
+            style={{ whiteSpace: "nowrap", background: "#15803d", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 4 }}
+          >
+            <Send size={13} /> Payment & Dispatch
           </button>
         )}
 
@@ -514,7 +595,11 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
         r.lines.some((l) => l.item.name.toLowerCase().includes(q))
       );
     });
-
+{searchFilter && (
+  <button type="button" onClick={() => setSearchFilter("")} style={{ fontSize: 12 }}>
+    Clear Filter
+  </button>
+)}
   const actionCount = requests.filter(needsMyAction).length;
   const adminPendingCount = requests.filter((r) => r.status === "PENDING_ADMIN_PURCHASE").length;
 
