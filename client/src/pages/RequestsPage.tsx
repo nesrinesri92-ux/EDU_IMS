@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState, type FormEvent } from "react";
 import { Check, X, RotateCcw, Send, PackageCheck, Clock } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
+import { useToast } from "../context/ToastContext";
 import StatusBadge from "../components/StatusBadge";
 import RequestStepper from "../components/RequestStepper";
 import type { AssetRecord, ItemRecord } from "../types";
@@ -53,6 +54,7 @@ interface RequestRecord {
 
 export default function RequestsPage() {
   const { user } = useAuth();
+  const toast = useToast();
   const [requests, setRequests] = useState<RequestRecord[]>([]);
   const [items, setItems] = useState<ItemRecord[]>([]);
   const [availableAssets, setAvailableAssets] = useState<AssetRecord[]>([]);
@@ -70,9 +72,6 @@ export default function RequestsPage() {
   const [draftLines, setDraftLines] = useState<Array<{ itemId: string; quantityRequested: number }>>([]);
   const [pickItemId, setPickItemId] = useState("");
   const [pickQty, setPickQty] = useState("1");
-
-  const [msg, setMsg] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
 
   const canCreate = user?.role === "STAFF" || user?.role === "DEPT_HEAD";
   const isStore = user?.role === "STORE_KEEPER";
@@ -100,7 +99,7 @@ export default function RequestsPage() {
         setSelectedReq(fresh);
       }
     } catch (error) {
-      setErr(error instanceof Error ? error.message : "Failed to load requests data");
+      toast.error(error instanceof Error ? error.message : "Failed to load requests");
     }
   };
 
@@ -113,13 +112,10 @@ export default function RequestsPage() {
     if (r.status === "PENDING_DEPT_HEAD" && user.role === "DEPT_HEAD") return true;
     if (r.status === "PENDING_COLLEGE" && user.role === "COLLEGE_APPROVER") return true;
     if (r.status === "PENDING_UNIVERSITY" && user.role === "UNIVERSITY_APPROVER") return true;
-    if (["APPROVED_FOR_STORE", "PARTIALLY_ISSUED", "READY_FOR_ISSUE"].includes(r.status) && isStore) {
+    if (["APPROVED_FOR_STORE", "PARTIALLY_ISSUED", "READY_FOR_ISSUE", "PAYMENT_AND_DRIVER"].includes(r.status) && isStore) {
       return true;
     }
-    if (
-      ["AWAITING_PROCUREMENT", "PARTIALLY_ISSUED", "ADMIN_APPROVED_FOR_PO"].includes(r.status) &&
-      user.role === "PROCUREMENT"
-    ) {
+    if (["AWAITING_PROCUREMENT", "PARTIALLY_ISSUED", "ADMIN_APPROVED_FOR_PO"].includes(r.status) && user.role === "PROCUREMENT") {
       return true;
     }
     if (r.status === "PENDING_ADMIN_PURCHASE" && user.role === "ADMIN") return true;
@@ -143,8 +139,6 @@ export default function RequestsPage() {
 
   const submitRequestForm = async (e: FormEvent) => {
     e.preventDefault();
-    setMsg(null);
-    setErr(null);
     try {
       const payload = {
         source: "REQUEST_FORM",
@@ -160,13 +154,13 @@ export default function RequestsPage() {
           method: "PUT",
           body: JSON.stringify(payload),
         });
-        setMsg("Request updated and resubmitted.");
+        toast.success("Request updated and resubmitted.");
       } else {
         await apiFetch("/api/requests", {
           method: "POST",
           body: JSON.stringify(payload),
         });
-        setMsg(
+        toast.success(
           user?.role === "DEPT_HEAD"
             ? "Request submitted directly to College Approver."
             : "Request submitted to your Department Head."
@@ -180,13 +174,11 @@ export default function RequestsPage() {
       setDraftLines([]);
       await loadAll();
     } catch (error) {
-      setErr(error instanceof Error ? error.message : "Failed to submit request");
+      toast.error(error instanceof Error ? error.message : "Failed to submit request");
     }
   };
 
   const handleDecision = async (reqId: string, action: "APPROVE" | "RETURN" | "REJECT") => {
-    setErr(null);
-    setMsg(null);
     let comment = "";
     if (action === "REJECT") {
       comment = window.prompt("Enter mandatory rejection reason:") ?? "";
@@ -201,47 +193,61 @@ export default function RequestsPage() {
         method: "POST",
         body: JSON.stringify({ action, comment: comment || undefined }),
       });
-      setMsg(`Action ${action} recorded.`);
+      toast.success(`Request ${action.toLowerCase()} recorded.`);
       await loadAll();
     } catch (error) {
-      setErr(error instanceof Error ? error.message : "Action failed");
+      toast.error(error instanceof Error ? error.message : "Action failed");
     }
   };
 
   const handleStoreFulfill = async (reqId: string) => {
-    setErr(null);
-    setMsg(null);
     try {
       await apiFetch(`/api/requests/${reqId}/store-process`, {
         method: "POST",
         body: JSON.stringify({ selectedAssetIdsByLine: selectedAssetsByLine }),
       });
       setSelectedAssetsByLine({});
-      setMsg("Store stock check & issue processed.");
+      toast.success("Store stock check & issue processed.");
       await loadAll();
     } catch (error) {
-      setErr(error instanceof Error ? error.message : "Fulfillment failed");
+      toast.error(error instanceof Error ? error.message : "Fulfillment failed");
+    }
+  };
+
+  const handlePaymentDriver = async (reqId: string) => {
+    const paymentReference = window.prompt("Payment / Handover Reference:", "PAY-INTERNAL-001");
+    if (!paymentReference) return;
+    const driverName = window.prompt("Driver / Messenger Name:", "Central Store Courier");
+    if (!driverName) return;
+    const driverPlate = window.prompt("Vehicle Plate / ID:", "UNI-VAN-01");
+    if (!driverPlate) return;
+
+    try {
+      await apiFetch(`/api/requests/${reqId}/payment-driver`, {
+        method: "POST",
+        body: JSON.stringify({ paymentReference, driverName, driverPlate }),
+      });
+      toast.success("Dispatched to requester for confirmation.");
+      await loadAll();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Dispatch failed");
     }
   };
 
   const askAdminPurchase = async (reqId: string) => {
-    setErr(null);
-    setMsg(null);
     try {
       await apiFetch(`/api/requests/${reqId}/ask-admin-purchase`, {
         method: "POST",
         body: JSON.stringify({}),
       });
-      setMsg("Sent to Admin for purchase approval.");
+      toast.success("Sent to Admin for purchase approval.");
       await loadAll();
     } catch (error) {
-      setErr(error instanceof Error ? error.message : "Failed");
+      toast.error(error instanceof Error ? error.message : "Failed to ask Admin approval");
     }
   };
 
   const adminPurchaseDecision = async (reqId: string, approve: boolean) => {
-    setErr(null);
-    setMsg(null);
     const comment = approve ? undefined : window.prompt("Rejection reason:") ?? undefined;
     if (!approve && !comment) return;
     try {
@@ -249,33 +255,31 @@ export default function RequestsPage() {
         method: "POST",
         body: JSON.stringify({ approve, comment }),
       });
-      setMsg(approve ? "Approved for Procurement PO!" : "Purchase rejected.");
+      toast.success(approve ? "Approved for Procurement PO!" : "Purchase rejected.");
       await loadAll();
     } catch (error) {
-      setErr(error instanceof Error ? error.message : "Failed");
+      toast.error(error instanceof Error ? error.message : "Failed");
     }
   };
 
   const handleConfirmReceipt = async (reqId: string) => {
-    setErr(null);
     try {
       await apiFetch(`/api/requests/${reqId}/confirm-receipt`, { method: "POST" });
-      setMsg("Receipt confirmed. Request completed!");
+      toast.success("Receipt confirmed! Request is now COMPLETED.");
       await loadAll();
     } catch (error) {
-      setErr(error instanceof Error ? error.message : "Confirmation failed");
+      toast.error(error instanceof Error ? error.message : "Confirmation failed");
     }
   };
 
   const handleCancel = async (reqId: string) => {
     if (!window.confirm("Cancel this request?")) return;
-    setErr(null);
     try {
       await apiFetch(`/api/requests/${reqId}/cancel`, { method: "POST" });
-      setMsg("Request cancelled.");
+      toast.success("Request cancelled.");
       await loadAll();
     } catch (error) {
-      setErr(error instanceof Error ? error.message : "Cancel failed");
+      toast.error(error instanceof Error ? error.message : "Cancel failed");
     }
   };
 
@@ -287,10 +291,10 @@ export default function RequestsPage() {
         method: "PATCH",
         body: JSON.stringify({ smallRequestMaxCost: Number(val) }),
       });
-      setMsg("Skip threshold updated.");
+      toast.success("Skip threshold updated.");
       await loadAll();
     } catch (error) {
-      setErr(error instanceof Error ? error.message : "Update failed");
+      toast.error(error instanceof Error ? error.message : "Update failed");
     }
   };
 
@@ -326,6 +330,12 @@ export default function RequestsPage() {
             style={{ whiteSpace: "nowrap", background: "#1d4ed8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 4 }}
           >
             <PackageCheck size={13} /> {needsSerialPick ? "Pick Serials & Issue" : "Issue Stock"}
+          </button>
+        )}
+
+        {isStore && r.status === "PAYMENT_AND_DRIVER" && (
+          <button onClick={() => handlePaymentDriver(r.id)} style={{ whiteSpace: "nowrap", background: "#0f766e", color: "#fff", border: "none" }}>
+            Dispatch Driver
           </button>
         )}
 
@@ -413,9 +423,6 @@ export default function RequestsPage() {
           Waiting on Me ({actionCount})
         </label>
       </div>
-
-      {msg && <p style={{ color: "#15803d", background: "#dcfce7", padding: 10, borderRadius: 8 }}>{msg}</p>}
-      {err && <p style={{ color: "#991b1b", background: "#fee2e2", padding: 10, borderRadius: 8 }}>{err}</p>}
 
       {(canCreate || editingRequestId) && (
         <form onSubmit={submitRequestForm} style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: 16, marginBottom: 22 }}>
@@ -541,6 +548,11 @@ export default function RequestsPage() {
                             )}
                           </div>
                           <div style={{ display: "flex", gap: 8 }}>
+                            {selectedReq.status === "ISSUED_PENDING_CONFIRMATION" && selectedReq.requesterId === user?.id && (
+                              <button onClick={() => handleConfirmReceipt(selectedReq.id)} style={{ background: "#15803d", color: "#fff", border: "none" }}>
+                                ✓ Confirm Physical Receipt
+                              </button>
+                            )}
                             {["PARTIALLY_ISSUED", "ISSUED_PENDING_CONFIRMATION", "COMPLETED"].includes(selectedReq.status) && (
                               <button onClick={() => window.print()}>Print Issue Voucher</button>
                             )}

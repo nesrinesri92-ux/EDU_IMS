@@ -399,18 +399,7 @@ const adminApprovePayment = async (poId: string, approve: boolean) => {
                     <td style={{ fontWeight: 700, color: "#b91c1c" }}>{s.shortageRemaining} {s.item.unit}</td>
                     {canProcure && (
                       <td>
-                        {["AWAITING_PROCUREMENT", "PARTIALLY_ISSUED"].includes(s.request.status) && (
-                          <button
-                            onClick={async () => {
-                              await apiFetch(`/api/requests/${s.request.id}/ask-admin-purchase`, { method: "POST", body: JSON.stringify({}) });
-                              toast.success(`Sent ${s.request.requestNumber} to Admin for approval.`);
-                              await loadAll();
-                            }}
-                            style={{ whiteSpace: "nowrap", background: "#d97706", color: "#fff", border: "none" }}
-                          >
-                            Ask Admin Approval
-                          </button>
-                        )}
+                        Ask Admin Approval
                         {s.request.status === "PENDING_ADMIN_PURCHASE" && (
                           <span style={{ fontSize: 12, color: "#92400e", fontWeight: 600 }}>Waiting Admin Approval</span>
                         )}
@@ -554,7 +543,7 @@ const adminApprovePayment = async (poId: string, approve: boolean) => {
       ) : (
         <span style={{ fontSize: 12, color: "#92400e", fontWeight: 600 }}>Waiting Admin Approval</span>
       )
-    )}
+    )} 
     {canProcure && po.adminPaymentApprovedAt && (
       <button onClick={() => placeOrderWithSupplier(po.id)} style={{ whiteSpace: "nowrap", background: "#1d4ed8", color: "#fff", border: "none" }}>
         Pay & Send Order to Supplier

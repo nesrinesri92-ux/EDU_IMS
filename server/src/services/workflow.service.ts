@@ -1,23 +1,20 @@
 import {
   ApprovalDecision,
-  TransactionType,
   ItemType,
   MovementType,
   RequestPriority,
-  
   RequestStatus,
   Role,
 } from "../generated/prisma/client.js";
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../lib/errors.js";
-import { applyConsumableMovement, issueAssetUnit } from "./stock.service.js";
+import {
+  applyConsumableMovement,
+  issueAssetUnit,
+  type TxClient,
+} from "./stock.service.js";
 
-/**
-- Pure state-machine helper: decides next status after Dept Head approves.
-- Tested directly by Vitest.
- */
 export function evaluateDeptHeadApprovalTransition(params: {
-   
   hasAnyAsset: boolean;
   totalEstimatedCost: number;
   smallRequestMaxCost: number;
@@ -36,13 +33,6 @@ export function evaluateDeptHeadApprovalTransition(params: {
     nextStatus: RequestStatus.PENDING_COLLEGE,
     skippedCollegeAndUniversity: false,
   };
-}
-
-export async function getSmallRequestMaxCost(): Promise<number> {
-  const setting = await prisma.systemSetting.findUnique({
-    where: { key: "SMALL_REQUEST_MAX_COST" },
-  });
-  return Number(setting?.value ?? 5000);
 }
 
 export function checkCollegeBudget(params: {
@@ -72,12 +62,18 @@ export function canBroadcastRequest(status: RequestStatus): boolean {
   );
 }
 
-// Create request with necessity justification, availability reminder flag, budget flag, and fulfillment route
+export async function getSmallRequestMaxCost(): Promise<number> {
+  const setting = await prisma.systemSetting.findUnique({
+    where: { key: "SMALL_REQUEST_MAX_COST" },
+  });
+  return Number(setting?.value ?? 5000);
+}
+
 export async function createRequest(params: {
-  necessityJustification: string;
-  remindWhenAvailable?: boolean;
   requesterId: string;
   purpose: string;
+  necessityJustification?: string;
+  remindWhenAvailable?: boolean;
   priority?: RequestPriority;
   neededByDate?: string;
   lines: Array<{ itemId: string; quantityRequested: number; notes?: string }>;
@@ -92,14 +88,6 @@ export async function createRequest(params: {
     );
   }
 
-  // Load requester's college to evaluate available budget against estimated request cost
-  const college = await prisma.college.findUnique({
-    where: { id: requester.collegeId },
-  });
-  if (!college) {
-    throw new AppError(404, "Requester's college was not found.");
-  }
-
   const itemIds = params.lines.map((l) => l.itemId);
   const items = await prisma.item.findMany({
     where: { id: { in: itemIds }, isActive: true },
@@ -110,24 +98,24 @@ export async function createRequest(params: {
 
   const itemMap = new Map(items.map((i) => [i.id, i]));
   let totalCost = 0;
+  let allLinesInStore = true;
   for (const line of params.lines) {
     const item = itemMap.get(line.itemId)!;
     totalCost += Number(item.estimatedUnitCost) * line.quantityRequested;
+    if (item.currentStock < line.quantityRequested) {
+      allLinesInStore = false;
+    }
   }
 
-  const { exceedsBudget } = checkCollegeBudget({
+  const college = await prisma.college.findUniqueOrThrow({
+    where: { id: requester.collegeId },
+  });
+  const budgetCheck = checkCollegeBudget({
     allocatedBudget: Number(college.allocatedBudget),
     spentBudget: Number(college.spentBudget),
     requestCost: totalCost,
   });
 
-  // Check store stock across all lines and determine fulfillment route
-  const allLinesInStore = params.lines.every(
-    (l) => itemMap.get(l.itemId)!.currentStock >= l.quantityRequested
-  );
-  const fulfillmentRoute = evaluateRequestRouting({ allLinesInStore });
-
-  // Segregation of duties: if a DEPT_HEAD submits their own request, route to PENDING_COLLEGE
   const submittedByHead = requester.role === Role.DEPT_HEAD;
   const initialStatus = submittedByHead
     ? RequestStatus.PENDING_COLLEGE
@@ -156,18 +144,18 @@ export async function createRequest(params: {
     });
   }
 
-  return prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (tx: TxClient) => {
     const count = await tx.request.count();
     const requestNumber = `REQ-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`;
 
-    const created = await tx.request.create({
+    return tx.request.create({
       data: {
         requestNumber,
         purpose: params.purpose,
-        necessityJustification: params.necessityJustification,
+        necessityJustification: params.necessityJustification || null,
         remindWhenAvailable: Boolean(params.remindWhenAvailable),
-        exceedsBudget,
-        fulfillmentRoute,
+        exceedsBudget: budgetCheck.exceedsBudget,
+        fulfillmentRoute: evaluateRequestRouting({ allLinesInStore }),
         priority: params.priority ?? RequestPriority.NORMAL,
         neededByDate: params.neededByDate ? new Date(params.neededByDate) : null,
         status: initialStatus,
@@ -189,8 +177,6 @@ export async function createRequest(params: {
       },
       include: { lines: true, approvalSteps: true },
     });
-
-    return created;
   });
 }
 
@@ -198,6 +184,7 @@ export async function resubmitRequest(params: {
   requestId: string;
   requesterId: string;
   purpose: string;
+  necessityJustification?: string;
   priority?: RequestPriority;
   neededByDate?: string;
   lines: Array<{ itemId: string; quantityRequested: number; notes?: string }>;
@@ -233,13 +220,16 @@ export async function resubmitRequest(params: {
       ? RequestStatus.PENDING_COLLEGE
       : RequestStatus.PENDING_DEPT_HEAD;
 
-  return prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (tx: TxClient) => {
     await tx.requestLine.deleteMany({ where: { requestId: existing.id } });
 
-    const updated = await tx.request.update({
+    return tx.request.update({
       where: { id: existing.id },
       data: {
         purpose: params.purpose,
+        ...(params.necessityJustification !== undefined
+          ? { necessityJustification: params.necessityJustification }
+          : {}),
         priority: params.priority ?? existing.priority,
         neededByDate:
           params.neededByDate !== undefined
@@ -267,8 +257,6 @@ export async function resubmitRequest(params: {
         },
       },
     });
-
-    return updated;
   });
 }
 
@@ -286,6 +274,7 @@ export async function actOnApproval(params: {
   const reqRecord = await prisma.request.findUnique({
     where: { id: params.requestId },
     include: {
+      college: true,
       lines: { include: { item: true } },
     },
   });
@@ -363,25 +352,16 @@ export async function actOnApproval(params: {
     });
   }
 
-  // Re-check remaining college budget before approving at any level
-  const college = await prisma.college.findUnique({
-    where: { id: reqRecord.collegeId },
+  // Budget check before approval
+  const budgetCheck = checkCollegeBudget({
+    allocatedBudget: Number(reqRecord.college.allocatedBudget),
+    spentBudget: Number(reqRecord.college.spentBudget),
+    requestCost: Number(reqRecord.totalEstimatedCost),
   });
-  if (!college) {
-    throw new AppError(404, "Requesting college not found.");
-  }
-
-  const requestCost = Number(reqRecord.totalEstimatedCost);
-  const { exceedsBudget } = checkCollegeBudget({
-    allocatedBudget: Number(college.allocatedBudget),
-    spentBudget: Number(college.spentBudget),
-    requestCost,
-  });
-
-  if (exceedsBudget) {
+  if (budgetCheck.exceedsBudget) {
     throw new AppError(
       409,
-      "Request exceeds remaining college budget. Request a budget allocation or reduce quantities."
+      `Exceeds ${reqRecord.college.code} remaining budget (${budgetCheck.remainingBudget.toLocaleString()} ETB left).`
     );
   }
 
@@ -390,7 +370,7 @@ export async function actOnApproval(params: {
     const hasAnyAsset = reqRecord.lines.some((l) => l.item.type === ItemType.ASSET);
     const { nextStatus, skippedCollegeAndUniversity } = evaluateDeptHeadApprovalTransition({
       hasAnyAsset,
-      totalEstimatedCost: requestCost,
+      totalEstimatedCost: Number(reqRecord.totalEstimatedCost),
       smallRequestMaxCost: maxSmallCost,
     });
 
@@ -425,42 +405,12 @@ export async function actOnApproval(params: {
       );
     }
 
-    return prisma.$transaction(async (tx) => {
-      const updated = await tx.request.update({
-        where: { id: reqRecord.id },
-        data: {
-          status: nextStatus,
-          exceedsBudget: false,
-          approvalSteps: { create: stepsToCreate },
-        },
-      });
-
-      // Record REQUEST_COMMITMENT and increment college spentBudget when moving to APPROVED_FOR_STORE
-      if (
-        nextStatus === RequestStatus.APPROVED_FOR_STORE &&
-        reqRecord.fulfillmentRoute === "STORE_PAYMENT_DRIVER"
-      ) {
-        await tx.college.update({
-          where: { id: college.id },
-          data: {
-            spentBudget: { increment: requestCost },
-          },
-        });  
-
-        await tx.budgetTransaction.create({
-          data: {
-            transactionNumber: `BTX-${reqRecord.requestNumber}`,
-            collegeId: college.id,
-            requestId: reqRecord.id,
-            type: TransactionType.REQUEST_COMMITMENT,
-            amount: requestCost.toFixed(2),
-            description: `Budget commitment for ${reqRecord.requestNumber}`,
-            createdById: params.actor.id,
-          },
-        });
-      }
-
-      return updated;
+    return prisma.request.update({
+      where: { id: reqRecord.id },
+      data: {
+        status: nextStatus,
+        approvalSteps: { create: stepsToCreate },
+      },
     });
   }
 
@@ -469,49 +419,19 @@ export async function actOnApproval(params: {
       ? RequestStatus.PENDING_UNIVERSITY
       : RequestStatus.APPROVED_FOR_STORE;
 
-  return prisma.$transaction(async (tx) => {
-    const updated = await tx.request.update({
-      where: { id: reqRecord.id },
-      data: {
-        status: nextStatus,
-        exceedsBudget: false,
-        approvalSteps: {
-          create: {
-            level: currentLevel,
-            decision: ApprovalDecision.APPROVED,
-            actorId: params.actor.id,
-            comment: params.comment?.trim() || null,
-          },
+  return prisma.request.update({
+    where: { id: reqRecord.id },
+    data: {
+      status: nextStatus,
+      approvalSteps: {
+        create: {
+          level: currentLevel,
+          decision: ApprovalDecision.APPROVED,
+          actorId: params.actor.id,
+          comment: params.comment?.trim() || null,
         },
       },
-    });
-
-    // Record REQUEST_COMMITMENT and increment college spentBudget when moving to APPROVED_FOR_STORE
-    if (
-      nextStatus === RequestStatus.APPROVED_FOR_STORE &&
-      reqRecord.fulfillmentRoute === "STORE_PAYMENT_DRIVER"
-    ) {
-      await tx.college.update({
-        where: { id: college.id },
-        data: {
-          spentBudget: { increment: requestCost },
-        },
-      });
-
-      await tx.budgetTransaction.create({
-        data: {
-          transactionNumber: `BTX-${reqRecord.requestNumber}`,
-          collegeId: college.id,
-          requestId: reqRecord.id,
-          type: TransactionType.REQUEST_COMMITMENT,
-          amount: requestCost.toFixed(2),
-          description: `Budget commitment for ${reqRecord.requestNumber}`,
-          createdById: params.actor.id,
-        },
-      });
-    }
-
-    return updated;
+    },
   });
 }
 
@@ -560,7 +480,7 @@ export async function processStoreFulfillment(params: {
     RequestStatus.READY_FOR_ISSUE,
   ];
 
-  return prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (tx: TxClient) => {
     const reqRecord = await tx.request.findUnique({
       where: { id: params.requestId },
       include: {
@@ -642,7 +562,7 @@ export async function processStoreFulfillment(params: {
 
     let nextStatus: RequestStatus;
     if (totalRemainingAcrossAllLines === 0) {
-      nextStatus = RequestStatus.PAYMENT_AND_DRIVER;
+      nextStatus = RequestStatus.ISSUED_PENDING_CONFIRMATION;
     } else if (totalIssuedAcrossAllLines > 0) {
       nextStatus = RequestStatus.PARTIALLY_ISSUED;
     } else {
@@ -650,13 +570,13 @@ export async function processStoreFulfillment(params: {
     }
 
     const summary =
-      nextStatus === RequestStatus.PAYMENT_AND_DRIVER
-        ? "All items issued from Central Store. Routed to Payment & Driver handling."
+      nextStatus === RequestStatus.ISSUED_PENDING_CONFIRMATION
+        ? "All items issued from Central Store. Awaiting requester confirmation."
         : issuedAnythingNow
         ? "Available stock issued. Remaining shortage forwarded to Procurement."
         : "Out of stock in Central Store. Forwarded to Procurement.";
 
-    const updated = await tx.request.update({
+    return tx.request.update({
       where: { id: reqRecord.id },
       data: {
         status: nextStatus,
@@ -670,35 +590,6 @@ export async function processStoreFulfillment(params: {
         },
       },
     });
-
-    return updated;
-  });
-}
-
-export async function confirmRequestReceipt(requestId: string, requesterId: string) {
-  const reqRecord = await prisma.request.findUnique({ where: { id: requestId } });
-  if (!reqRecord) throw new AppError(404, "Request not found.");
-  if (reqRecord.requesterId !== requesterId) {
-    throw new AppError(403, "Only the requester can confirm receipt.");
-  }
-  if (reqRecord.status !== RequestStatus.ISSUED_PENDING_CONFIRMATION) {
-    throw new AppError(409, "Request is not awaiting receipt confirmation.");
-  }
-
-  return prisma.request.update({
-    where: { id: requestId },
-    data: {
-      status: RequestStatus.COMPLETED,
-      completedAt: new Date(),
-      approvalSteps: {
-        create: {
-          level: "STAFF",
-          decision: ApprovalDecision.APPROVED,
-          actorId: requesterId,
-          comment: "Requester confirmed physical receipt of all items.",
-        },
-      },
-    },
   });
 }
 
@@ -734,6 +625,7 @@ export async function dispatchPaymentAndDriver(params: {
     },
   });
 }
+
 export async function requestAdminPurchaseApproval(
   requestId: string,
   procurementUserId: string,
@@ -790,6 +682,36 @@ export async function adminDecidePurchase(
           decision: approve ? ApprovalDecision.APPROVED : ApprovalDecision.REJECTED,
           actorId: adminId,
           comment: comment?.trim() || (approve ? "Approved for Procurement PO." : null),
+        },
+      },
+    },
+  });
+}
+
+export async function confirmRequestReceipt(requestId: string, requesterId: string) {
+  const reqRecord = await prisma.request.findUnique({ where: { id: requestId } });
+  if (!reqRecord) throw new AppError(404, "Request not found.");
+  if (reqRecord.requesterId !== requesterId) {
+    throw new AppError(403, "Only the requester can confirm receipt.");
+  }
+  if (reqRecord.status !== RequestStatus.ISSUED_PENDING_CONFIRMATION) {
+    throw new AppError(
+      409,
+      `Request is currently "${reqRecord.status}", not awaiting receipt confirmation.`
+    );
+  }
+
+  return prisma.request.update({
+    where: { id: requestId },
+    data: {
+      status: RequestStatus.COMPLETED,
+      completedAt: new Date(),
+      approvalSteps: {
+        create: {
+          level: "STAFF",
+          decision: ApprovalDecision.APPROVED,
+          actorId: requesterId,
+          comment: "Requester confirmed physical receipt of all items.",
         },
       },
     },

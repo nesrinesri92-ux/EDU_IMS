@@ -1,23 +1,22 @@
 import { Router } from "express";
 import { z } from "zod";
-import { RequestPriority, RequestStatus, Role } from "../generated/prisma/client.js";
+import { RequestPriority, Role } from "../generated/prisma/client.js";
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../lib/errors.js";
 import { recordAudit } from "../lib/audit.js";
 import { requireAuth, requireRoles } from "../middleware/auth.middleware.js";
 import {
   actOnApproval,
+  adminDecidePurchase,
   cancelRequest,
   confirmRequestReceipt,
   createRequest,
   dispatchPaymentAndDriver,
   getSmallRequestMaxCost,
   processStoreFulfillment,
+  requestAdminPurchaseApproval,
   resubmitRequest,
-  adminDecidePurchase,
-   requestAdminPurchaseApproval,
 } from "../services/workflow.service.js";
-
 
 const router = Router();
 router.use(requireAuth);
@@ -72,7 +71,6 @@ router.get("/", async (req, res, next) => {
   try {
     const user = req.user!;
 
-    // Strict scoping: unapproved department requests are never broadcast outside the department
     let whereClause: Record<string, unknown> = {};
     if (user.role === Role.STAFF) {
       whereClause = { requesterId: user.id };
@@ -81,15 +79,11 @@ router.get("/", async (req, res, next) => {
     } else if (user.role === Role.COLLEGE_APPROVER) {
       whereClause = {
         collegeId: user.collegeId ?? "__none__",
-        status: { notIn: [RequestStatus.PENDING_DEPT_HEAD, RequestStatus.CHANGES_REQUESTED] },
+        status: { notIn: ["PENDING_DEPT_HEAD", "CHANGES_REQUESTED"] },
       };
-    } else if (
-      user.role === Role.UNIVERSITY_APPROVER ||
-      user.role === Role.STORE_KEEPER ||
-      user.role === Role.PROCUREMENT
-    ) {
+    } else if (user.role !== Role.ADMIN) {
       whereClause = {
-        status: { notIn: [RequestStatus.PENDING_DEPT_HEAD, RequestStatus.CHANGES_REQUESTED] },
+        status: { notIn: ["PENDING_DEPT_HEAD", "CHANGES_REQUESTED"] },
       };
     }
 
@@ -98,7 +92,7 @@ router.get("/", async (req, res, next) => {
       orderBy: [{ priority: "desc" }, { submittedAt: "desc" }],
       take: 100,
       include: {
-        requester: { select: { id: true, username: true, fullName: true } },
+        requester: { select: { id: true, username: true, fullName: true, avatarUrl: true } },
         college: { select: { id: true, code: true, name: true } },
         department: { select: { id: true, code: true, name: true } },
         lines: {
@@ -110,7 +104,7 @@ router.get("/", async (req, res, next) => {
         },
         approvalSteps: {
           orderBy: { createdAt: "asc" },
-          include: { actor: { select: { username: true, fullName: true, role: true } } },
+          include: { actor: { select: { username: true, fullName: true, role: true, avatarUrl: true } } },
         },
       },
     });
@@ -130,11 +124,10 @@ router.get("/", async (req, res, next) => {
   }
 });
 
-// Enforce request form path only and validate necessity justification & reminder flag
 const requestBodySchema = z.object({
   source: z.literal("REQUEST_FORM"),
   purpose: z.string().trim().min(5, "Please describe the purpose (min 5 chars)").max(400),
-  necessityJustification: z.string().trim().min(5, "Please justify the necessity (min 5 chars)"),
+  necessityJustification: z.string().trim().min(5, "Necessity justification is required (min 5 chars)").max(400),
   remindWhenAvailable: z.boolean().default(false),
   priority: z.enum(["LOW", "NORMAL", "URGENT"]).default("NORMAL"),
   neededByDate: z.string().optional(),
@@ -234,7 +227,7 @@ router.post("/:id/cancel", async (req, res, next) => {
 
 router.post(
   "/:id/store-process",
-  requireRoles(Role.ADMIN, Role.STORE_KEEPER),
+  requireRoles(Role.STORE_KEEPER),
   async (req, res, next) => {
     try {
       const input = z
@@ -266,19 +259,9 @@ router.post(
   }
 );
 
-router.post("/:id/confirm-receipt", async (req, res, next) => {
-  try {
-    const updated = await confirmRequestReceipt(String(req.params.id), req.user!.id);
-    res.json({ request: updated });
-  } catch (err) {
-    next(err);
-  }
-});
-
-// Payment & driver dispatch handling for stocked requests
 router.post(
   "/:id/payment-driver",
-  requireRoles(Role.ADMIN, Role.STORE_KEEPER, Role.PROCUREMENT),
+  requireRoles(Role.STORE_KEEPER, Role.PROCUREMENT, Role.FINANCE),
   async (req, res, next) => {
     try {
       const input = z
@@ -288,6 +271,7 @@ router.post(
           driverPlate: z.string().trim().min(2),
         })
         .parse(req.body);
+
       const updated = await dispatchPaymentAndDriver({
         requestId: String(req.params.id),
         actorId: req.user!.id,
@@ -299,13 +283,20 @@ router.post(
     }
   }
 );
+
 router.post(
   "/:id/ask-admin-purchase",
   requireRoles(Role.PROCUREMENT),
   async (req, res, next) => {
     try {
-      const { comment } = z.object({ comment: z.string().trim().max(300).optional() }).parse(req.body ?? {});
-      const updated = await requestAdminPurchaseApproval(String(req.params.id), req.user!.id, comment);
+      const { comment } = z
+        .object({ comment: z.string().trim().max(300).optional() })
+        .parse(req.body ?? {});
+      const updated = await requestAdminPurchaseApproval(
+        String(req.params.id),
+        req.user!.id,
+        comment
+      );
       await recordAudit({
         actorId: req.user!.id,
         action: "PROCUREMENT_ASKED_ADMIN_PURCHASE",
@@ -327,7 +318,12 @@ router.post(
       const { approve, comment } = z
         .object({ approve: z.boolean(), comment: z.string().trim().max(300).optional() })
         .parse(req.body);
-      const updated = await adminDecidePurchase(String(req.params.id), req.user!.id, approve, comment);
+      const updated = await adminDecidePurchase(
+        String(req.params.id),
+        req.user!.id,
+        approve,
+        comment
+      );
       await recordAudit({
         actorId: req.user!.id,
         action: approve ? "ADMIN_APPROVED_PURCHASE" : "ADMIN_REJECTED_PURCHASE",
@@ -341,4 +337,14 @@ router.post(
     }
   }
 );
+
+router.post("/:id/confirm-receipt", async (req, res, next) => {
+  try {
+    const updated = await confirmRequestReceipt(String(req.params.id), req.user!.id);
+    res.json({ request: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
 export default router;

@@ -21,7 +21,7 @@ import AdminUsersPage from "./pages/AdminUsersPage";
 import AdminOrgPage from "./pages/AdminOrgPage";
 import AuditLogPage from "./pages/AuditLogPage";
 import AccountPage from "./pages/AccountPage";
-
+import { EduOfficialCrest } from "./components/EduEmblems";
 type Tab =
   | "home" | "catalogue" | "assets" | "maintenance" | "requests"
   | "procurement" | "finance" | "supplierPortal" | "ledger" | "users" | "org" | "audit" | "account";
@@ -52,7 +52,6 @@ function Workspace() {
   const [supAlertCount, setSupAlertCount] = useState(0);
   const [universityName, setUniversityName] = useState("University Inventory");
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
-  const [logoBroken, setLogoBroken] = useState(false);
 
   const loadBranding = () => {
     fetch("/api/auth/branding")
@@ -60,7 +59,6 @@ function Workspace() {
       .then((b) => {
         if (b.universityName) setUniversityName(b.universityName);
         setLogoUrl(b.logoUrl || null);
-        setLogoBroken(false);
       })
       .catch(() => {});
   };
@@ -100,20 +98,23 @@ function Workspace() {
       <aside style={{ width: 255, background: "linear-gradient(180deg, #0f172a 0%, #111827 100%)", color: "#fff", padding: 20, display: "flex", flexDirection: "column", justifyContent: "space-between", flexShrink: 0 }}>
         <div>
           <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 18 }}>
-            {logoUrl && !logoBroken ? (
-              <img
-                src={logoUrl}
-                alt="Logo"
-                onError={() => setLogoBroken(true)}
-                style={{ width: 36, height: 36, objectFit: "contain", borderRadius: 8, background: "#fff", padding: 2 }}
-              />
-            ) : (
-              <div style={{ width: 36, height: 36, borderRadius: 8, background: "linear-gradient(135deg, #2563eb, #1d4ed8)", display: "grid", placeItems: "center", flexShrink: 0 }}>
-                <Building2 size={20} color="#fff" />
-              </div>
-            )}
-            <h2 style={{ fontSize: 15, margin: 0, color: "#fff", lineHeight: 1.25 }}>{universityName}</h2>
-          </div>
+         {logoUrl ? (
+           <img
+             src={logoUrl}
+             alt="EDU Logo"
+             onError={() => setLogoUrl(null)}
+             style={{ width: 38, height: 38, objectFit: "contain", borderRadius: 8, background: "#fff", padding: 2 }}
+           />
+         ) : (
+           <EduOfficialCrest size={38} />
+         )}
+         <div>
+           <div style={{ fontSize: 10, color: "#facc15", fontWeight: 700, letterSpacing: "0.05em" }}>EDU • BISHOFTU</div>
+           <h2 style={{ fontSize: 14, margin: 0, color: "#fff" }}>
+             {universityName === "University Inventory System" ? "Ethiopian Defence Univ." : universityName}
+           </h2>
+         </div>
+       </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 20, padding: "10px 12px", background: "rgba(255,255,255,0.06)", borderRadius: 10, border: "1px solid rgba(255,255,255,0.08)" }}>
             <UserAvatar fullName={user.fullName} avatarUrl={user.avatarUrl} size={36} />

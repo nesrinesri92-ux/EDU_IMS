@@ -6,6 +6,7 @@ import {
 import { apiFetch } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 import StatusBadge from "../components/StatusBadge";
+import { CoeEmblem, EduOfficialCrest } from "../components/EduEmblems";
 
 type DashboardTarget =
   | "requests" | "procurement" | "catalogue" | "assets"
@@ -242,6 +243,50 @@ export default function DashboardPage({
       {/* Header + "Open ▾" Role Dropdown */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 12, marginBottom: 20 }}>
         <div>
+          <div
+     style={{
+       background: "linear-gradient(120deg, #0f172a 0%, #1e3a8a 65%, #1e293b 100%)",
+       color: "#fff",
+       borderRadius: 12,
+       padding: "16px 20px",
+       marginBottom: 20,
+       display: "flex",
+       justifyContent: "space-between",
+       alignItems: "center",
+       flexWrap: "wrap",
+       gap: 14,
+     }}
+   >
+     <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+       <EduOfficialCrest size={48} />
+       <div>
+         <div style={{ fontSize: 11, color: "#facc15", fontWeight: 700, letterSpacing: "0.06em" }}>
+           ETHIOPIAN DEFENCE UNIVERSITY • LOGISTICS & PROCUREMENT PORTAL
+         </div>
+         <div style={{ fontSize: 18, fontWeight: 700, marginTop: 2 }}>
+           Welcome, {user?.fullName}
+         </div>
+         <div style={{ fontSize: 12, color: "#cbd5e1", marginTop: 2 }}>
+           Role: <strong style={{ color: "#fff" }}>{user?.role}</strong>
+           {user?.supplier
+             ? ` • ${user.supplier.name}`
+             : user?.department
+             ? ` • ${user.college?.code} — ${user.department.name}`
+             : user?.college
+             ? ` • ${user.college.name}`
+             : " • Central Administration"}
+         </div>
+       </div>
+     </div>
+
+     <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+       <CoeEmblem size={36} />
+       <div style={{ fontSize: 11, color: "#cbd5e1", lineHeight: 1.4 }}>
+         <strong style={{ color: "#fff", display: "block" }}>Colleges & Institutes</strong>
+         Engineering • Health/Sciences • Business & IRD
+       </div>
+     </div>
+   </div>
           <h1 style={{ margin: 0, fontSize: 24 }}>Welcome, {user?.fullName}</h1>
           <div style={{ color: "#475569", fontSize: 14, marginTop: 4 }}>
             Role: <code>{user?.role}</code>{" "}
@@ -350,7 +395,7 @@ export default function DashboardPage({
             <KpiCard label="Colleges & Depts" subtitle={`${data.adminMetrics.totalColleges} colleges / ${data.adminMetrics.totalDepartments} depts`} value={data.adminMetrics.totalDepartments} accent="#0d9488" icon={<Building2 size={18} />} onClick={() => onNavigate("org")} />
             <KpiCard label="Audit Log Events" subtitle="System & security trail" value={data.adminMetrics.totalAuditEvents} accent="#4f46e5" icon={<ClipboardList size={18} />} onClick={() => onNavigate("audit")} />
           </div>
-
+ 
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
             <h3 style={{ margin: 0 }}>Recent Security & System Audit Events</h3>
             <a href="/api/reports/backup" style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 8, background: "#0f172a", color: "#fff", textDecoration: "none", fontSize: 13, fontWeight: 600 }}>
