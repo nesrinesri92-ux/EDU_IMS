@@ -27,12 +27,17 @@ describe("Procurement & Finance Gate Rules", () => {
     ).toThrow(/Cannot receive more than remaining/);
   });
 
-  it("blocks placing a PO with supplier before Finance transfers funds", () => {
+ it("blocks paying supplier before Finance transfer AND Admin approval", () => {
     expect(() =>
-      assertCanPlaceOrderWithSupplier(PurchaseOrderStatus.PENDING_FINANCE)
+      assertCanPlaceOrderWithSupplier(PurchaseOrderStatus.PENDING_FINANCE, null)
     ).toThrow(/Finance must transfer funds/);
+
     expect(() =>
-      assertCanPlaceOrderWithSupplier(PurchaseOrderStatus.FUNDS_TRANSFERRED)
+      assertCanPlaceOrderWithSupplier(PurchaseOrderStatus.FUNDS_TRANSFERRED, null)
+    ).toThrow(/Admin Approval/);
+
+    expect(() =>
+      assertCanPlaceOrderWithSupplier(PurchaseOrderStatus.FUNDS_TRANSFERRED, new Date())
     ).not.toThrow();
   });
 });

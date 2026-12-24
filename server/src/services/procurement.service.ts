@@ -31,11 +31,20 @@ export function validateReceiveLineQuantity(params: {
   return remaining - params.quantityGoodNow;
 }
 
-export function assertCanPlaceOrderWithSupplier(status: PurchaseOrderStatus) {
+export function assertCanPlaceOrderWithSupplier(
+  status: PurchaseOrderStatus,
+  adminPaymentApprovedAt?: Date | null
+) {
   if (status !== PurchaseOrderStatus.FUNDS_TRANSFERRED) {
     throw new AppError(
       409,
-      "Finance must transfer funds before Procurement can place this order with the supplier."
+      "Finance must transfer funds to Procurement before paying the supplier."
+    );
+  }
+  if (!adminPaymentApprovedAt) {
+    throw new AppError(
+      409,
+      "Procurement must ask Admin Approval before paying the supplier."
     );
   }
 }
@@ -263,19 +272,73 @@ export async function transferFundsByFinance(params: {
   });
 }
 
+export async function requestAdminPoPaymentApproval(poId: string, actorId: string) {
+  const po = await prisma.purchaseOrder.findUnique({ where: { id: poId } });
+  if (!po) throw new AppError(404, "Purchase Order not found.");
+  if (
+    po.status !== PurchaseOrderStatus.FUNDS_TRANSFERRED &&
+    po.status !== PurchaseOrderStatus.PENDING_FINANCE
+  ) {
+    throw new AppError(409, `Cannot request payment approval while PO is ${po.status}.`);
+  }
+
+  return prisma.purchaseOrder.update({
+    where: { id: po.id },
+    data: {
+      adminPaymentRequestedAt: new Date(),
+      messages: {
+        create: {
+          senderId: actorId,
+          message: `Procurement requested Admin Approval to pay supplier for ${po.poNumber}.`,
+        },
+      },
+    },
+  });
+}
+
+export async function adminDecidePoPayment(
+  poId: string,
+  adminId: string,
+  approve: boolean,
+  reason?: string
+) {
+  const po = await prisma.purchaseOrder.findUnique({ where: { id: poId } });
+  if (!po) throw new AppError(404, "Purchase Order not found.");
+  if (!po.adminPaymentRequestedAt) {
+    throw new AppError(409, "Procurement has not requested Admin approval for this PO yet.");
+  }
+
+  return prisma.purchaseOrder.update({
+    where: { id: po.id },
+    data: {
+      adminPaymentApprovedAt: approve ? new Date() : null,
+      ...(approve ? {} : { adminPaymentRequestedAt: null }),
+      messages: {
+        create: {
+          senderId: adminId,
+          message: approve
+            ? `Admin APPROVED Procurement to pay supplier for ${po.poNumber}.`
+            : `Admin REJECTED supplier payment request: ${reason || "Rejected by Admin"}`,
+        },
+      },
+    },
+  });
+}
+
 export async function markPurchaseOrderOrdered(poId: string, actorId: string) {
   const po = await prisma.purchaseOrder.findUnique({ where: { id: poId } });
   if (!po) throw new AppError(404, "Purchase Order not found.");
-  assertCanPlaceOrderWithSupplier(po.status);
+  assertCanPlaceOrderWithSupplier(po.status, po.adminPaymentApprovedAt);
 
   return prisma.purchaseOrder.update({
     where: { id: poId },
     data: {
       status: PurchaseOrderStatus.ORDERED,
+      supplierPaidAt: new Date(),
       messages: {
         create: {
           senderId: actorId,
-          message: `Order ${po.poNumber} placed with supplier & payment released (Ref: ${po.financeTransferRef}).`,
+          message: `Procurement paid supplier & placed ${po.poNumber} (Ref: ${po.financeTransferRef}, Admin approved).`,
         },
       },
     },

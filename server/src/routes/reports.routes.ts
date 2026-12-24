@@ -138,7 +138,7 @@ router.get("/dashboard", async (req, res, next) => {
 
     // ==================== 2. ADMIN DASHBOARD (SYSTEM GOVERNANCE ONLY) ====================
     if (user.role === Role.ADMIN) {
-      const [totalUsers, activeUsers, lockedUsers, totalColleges, totalDepartments, totalAuditEvents, recentAudits] =
+      const [totalUsers, activeUsers, lockedUsers, totalColleges, totalDepartments, totalAuditEvents, recentAudits, purchaseOrders] =
         await Promise.all([
           prisma.user.count(),
           prisma.user.count({ where: { isActive: true } }),
@@ -151,13 +151,21 @@ router.get("/dashboard", async (req, res, next) => {
             orderBy: { createdAt: "desc" },
             include: { actor: { select: { username: true } } },
           }),
+          prisma.purchaseOrder.findMany({
+            where: {
+              adminPaymentRequestedAt: { not: null },
+              adminPaymentApprovedAt: null,
+            },
+            include: { supplier: { select: { name: true } } },
+            orderBy: { createdAt: "desc" },
+          }),
         ]);
 
       const notifications: Array<{
         id: string;
         title: string;
         detail: string;
-        targetTab: "users" | "audit";
+        targetTab: "users" | "audit" | "procurement";
         severity: "info" | "warning";
       }> = [];
 
@@ -170,7 +178,17 @@ router.get("/dashboard", async (req, res, next) => {
           severity: "warning",
         });
       }
-
+for (const po of purchaseOrders.filter(
+      (p) => p.adminPaymentRequestedAt && !p.adminPaymentApprovedAt
+    )) {
+      notifications.push({
+        id: `adm-pay-${po.id}`,
+        title: `Admin Approval Needed to Pay Supplier: ${po.poNumber}`,
+        detail: `${po.supplier.name} — ${Number(po.totalCost).toLocaleString()} ETB`,
+        targetTab: "procurement",
+        severity: "warning",
+      });
+    }
       return res.json({
         role: user.role,
         notifications,
@@ -310,6 +328,7 @@ router.get("/dashboard", async (req, res, next) => {
           severity: "warning",
         });
       }
+      
       for (const r of allRequests.filter((x) => x.status === RequestStatus.PENDING_ADMIN_PURCHASE)) {
     notifications.push({
       id: `adm-po-${r.id}`,

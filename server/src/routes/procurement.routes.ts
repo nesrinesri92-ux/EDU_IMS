@@ -12,6 +12,8 @@ import {
   markPurchaseOrderOrdered,
   receivePurchaseOrderGoods,
   transferFundsByFinance,
+  adminDecidePoPayment,
+ requestAdminPoPaymentApproval,
 } from "../services/procurement.service.js";
 
 const router = Router();
@@ -172,7 +174,7 @@ router.post(
 
 router.post(
   "/orders/:id/mark-ordered",
-  requireRoles(Role.ADMIN, Role.PROCUREMENT),
+  requireRoles(Role.PROCUREMENT),
   async (req, res, next) => {
     try {
       const order = await markPurchaseOrderOrdered(String(req.params.id), req.user!.id);
@@ -369,6 +371,53 @@ router.post(
       });
 
       res.json({ order: updated });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+router.post(
+  "/orders/:id/ask-admin-payment",
+  requireRoles(Role.PROCUREMENT),
+  async (req, res, next) => {
+    try {
+      const order = await requestAdminPoPaymentApproval(String(req.params.id), req.user!.id);
+      await recordAudit({
+        actorId: req.user!.id,
+        action: "PROCUREMENT_ASKED_ADMIN_PO_PAYMENT",
+        entityType: "PurchaseOrder",
+        entityId: order.id,
+        details: { poNumber: order.poNumber },
+      });
+      res.json({ order });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
+  "/orders/:id/admin-approve-payment",
+  requireRoles(Role.ADMIN),
+  async (req, res, next) => {
+    try {
+      const { approve, reason } = z
+        .object({ approve: z.boolean(), reason: z.string().trim().max(300).optional() })
+        .parse(req.body);
+      const order = await adminDecidePoPayment(
+        String(req.params.id),
+        req.user!.id,
+        approve,
+        reason
+      );
+      await recordAudit({
+        actorId: req.user!.id,
+        action: approve ? "ADMIN_APPROVED_PO_PAYMENT" : "ADMIN_REJECTED_PO_PAYMENT",
+        entityType: "PurchaseOrder",
+        entityId: order.id,
+        details: { poNumber: order.poNumber, reason },
+      });
+      res.json({ order });
     } catch (err) {
       next(err);
     }

@@ -457,6 +457,9 @@ model PurchaseOrder {
   paymentIssueNote         String?
   procurementVerifiedReceiptAt   DateTime?
   procurementVerifiedReceiptById String?
+  adminPaymentRequestedAt        DateTime?
+  adminPaymentApprovedAt         DateTime?
+  supplierPaidAt                 DateTime?
   procurementVerifiedReceiptBy   User? @relation("POProcurementVerify", fields: [procurementVerifiedReceiptById], references: [id], onDelete: SetNull)
   
 
