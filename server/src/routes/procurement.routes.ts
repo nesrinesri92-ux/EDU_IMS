@@ -48,18 +48,22 @@ router.get("/orders", async (req, res, next) => {
       PurchaseOrderStatus.SUPPLIER_DELIVERED,
       PurchaseOrderStatus.PARTIALLY_RECEIVED,
       PurchaseOrderStatus.RECEIVED,
-    ];
+      
 
+    ];
+ 
     const orders = await prisma.purchaseOrder.findMany({
       where: isStorekeeper ? { status: { in: storeStatuses } } : undefined,
       orderBy: { createdAt: "desc" },
       take: 100,
       include: {
+        procurementVerifiedReceiptBy: { select: { fullName: true } },
         supplier: { select: { id: true, name: true, phone: true, cityRegion: true } },
         createdBy: { select: { username: true, fullName: true } },
         financeTransferredBy: { select: { fullName: true } },
         lines: {
           include: {
+
             item: { select: { id: true, sku: true, name: true, type: true, unit: true } },
             requestLine: {
               select: {
@@ -109,7 +113,7 @@ const createPoSchema = z.object({
     )
     .min(1),
 });
-
+ 
 router.post("/orders", requireRoles(Role.ADMIN, Role.PROCUREMENT), async (req, res, next) => {
   try {
     const input = createPoSchema.parse(req.body);
@@ -134,7 +138,7 @@ router.post("/orders", requireRoles(Role.ADMIN, Role.PROCUREMENT), async (req, r
 
 router.post(
   "/orders/:id/finance-transfer",
-  requireRoles(Role.ADMIN, Role.FINANCE),
+  requireRoles(Role.FINANCE),
   async (req, res, next) => {
     try {
       const { collegeId, note } = z
@@ -327,5 +331,47 @@ router.post(
     }
   }
 );
+router.post(
+  "/orders/:id/verify-store-receipt",
+  requireRoles(Role.PROCUREMENT),
+  async (req, res, next) => {
+    try {
+      const poId = String(req.params.id);
+      const po = await prisma.purchaseOrder.findUnique({
+        where: { id: poId },
+        include: { receipts: true },
+      });
+      if (!po) return res.status(404).json({ error: "Purchase Order not found." });
+      if (po.receipts.length === 0) {
+        return res.status(409).json({ error: "Storekeeper has not recorded any delivery receipt yet." });
+      }
 
+      const updated = await prisma.purchaseOrder.update({
+        where: { id: po.id },
+        data: {
+          procurementVerifiedReceiptAt: new Date(),
+          procurementVerifiedReceiptById: req.user!.id,
+          messages: {
+            create: {
+              senderId: req.user!.id,
+              message: `Procurement verified Storekeeper received goods (${po.receipts[0].receiptNumber}).`,
+            },
+          },
+        },
+      });
+
+      await recordAudit({
+        actorId: req.user!.id,
+        action: "PROCUREMENT_VERIFIED_STORE_RECEIPT",
+        entityType: "PurchaseOrder",
+        entityId: po.id,
+        details: { poNumber: po.poNumber },
+      });
+
+      res.json({ order: updated });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 export default router;

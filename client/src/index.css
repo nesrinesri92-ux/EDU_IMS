@@ -38,6 +38,7 @@ body {
   font-family: inherit;
   font-size: 13px;
   font-weight: 600;
+  white-space: nowrap;
   background: #ffffff;
   color: #1e293b;
   border: 1px solid #cbd5e1;
@@ -46,7 +47,20 @@ body {
   cursor: pointer;
   transition: transform 0.08s ease, filter 0.15s ease, box-shadow 0.15s ease;
 }
+@keyframes expandDown {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
 
+.expand-panel {
+  animation: expandDown 0.16s ease-out;
+}
 :where(button):hover:not(:disabled) {
   filter: brightness(0.96);
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
@@ -68,7 +82,7 @@ body {
   background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 12px;
-  overflow: hidden;
+  overflow: visible;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
 }
 

@@ -43,9 +43,16 @@ export function assertCanPlaceOrderWithSupplier(status: PurchaseOrderStatus) {
 export async function getProcurementShortages() {
   const lines = await prisma.requestLine.findMany({
     where: {
-      request: {
-        status: { in: [RequestStatus.AWAITING_PROCUREMENT, RequestStatus.PARTIALLY_ISSUED] },
-      },
+     request: {
+     status: {
+       in: [
+         RequestStatus.AWAITING_PROCUREMENT,
+         RequestStatus.PARTIALLY_ISSUED,
+         RequestStatus.PENDING_ADMIN_PURCHASE,
+         RequestStatus.ADMIN_APPROVED_FOR_PO,
+       ],
+     },
+   },
     },
     include: {
       item: {
@@ -110,10 +117,19 @@ export async function createPurchaseOrder(params: {
       }
 
       if (line.requestLineId) {
-        const reqLine = await tx.requestLine.findUnique({ where: { id: line.requestLineId } });
-        if (!reqLine || reqLine.itemId !== line.itemId) {
-          throw new AppError(400, "Invalid linked request line.");
-        }
+        const reqLine = await tx.requestLine.findUnique({
+       where: { id: line.requestLineId },
+       include: { request: true },
+     });
+     if (!reqLine || reqLine.itemId !== line.itemId) {
+       throw new AppError(400, "Invalid linked request line.");
+     }
+     if (reqLine.request.status !== RequestStatus.ADMIN_APPROVED_FOR_PO) {
+       throw new AppError(
+         409,
+         "Admin must approve this purchase request before Procurement can create a PO to a supplier."
+       );
+     }
         const remainingToOrder =
           reqLine.quantityRequested - reqLine.quantityIssued - reqLine.quantityProcured;
         if (line.quantityOrdered > remainingToOrder) {
@@ -353,6 +369,7 @@ export async function cancelOrRejectPurchaseOrder(params: {
 }
 
 export async function receivePurchaseOrderGoods(params: {
+  
   poId: string;
   receivedById: string;
   notes?: string;
@@ -412,8 +429,7 @@ export async function receivePurchaseOrderGoods(params: {
 
       const poLine = poLineMap.get(inputLine.poLineId);
       if (!poLine) throw new AppError(400, "Invalid PO line reference.");
-
-      validateReceiveLineQuantity({
+       validateReceiveLineQuantity({
         quantityOrdered: poLine.quantityOrdered,
         quantityAlreadyReceived: poLine.quantityReceived,
         quantityGoodNow: inputLine.quantityGood,
@@ -478,11 +494,13 @@ export async function receivePurchaseOrderGoods(params: {
         });
 
         if (
-          poLine.requestLine &&
-          (poLine.requestLine.request.status === RequestStatus.AWAITING_PROCUREMENT ||
-            poLine.requestLine.request.status === RequestStatus.PARTIALLY_ISSUED)
-        ) {
+       poLine.requestLine &&
+       (poLine.requestLine.request.status === RequestStatus.AWAITING_PROCUREMENT ||
+         poLine.requestLine.request.status === RequestStatus.PARTIALLY_ISSUED ||
+         poLine.requestLine.request.status === RequestStatus.ADMIN_APPROVED_FOR_PO)
+     ) {
           requestsToWakeUp.set(
+            
             poLine.requestLine.request.id,
             poLine.requestLine.request.remindWhenAvailable
           );
@@ -601,7 +619,7 @@ export async function supplierReportPaymentMissing(params: {
   ) {
     throw new AppError(409, `Cannot flag missing payment on PO with status ${po.status}.`);
   }
-
+ 
   return prisma.purchaseOrder.update({
     where: { id: po.id },
     data: {

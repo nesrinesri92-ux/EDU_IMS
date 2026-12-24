@@ -14,7 +14,10 @@ import {
   getSmallRequestMaxCost,
   processStoreFulfillment,
   resubmitRequest,
+  adminDecidePurchase,
+   requestAdminPurchaseApproval,
 } from "../services/workflow.service.js";
+
 
 const router = Router();
 router.use(requireAuth);
@@ -296,5 +299,46 @@ router.post(
     }
   }
 );
+router.post(
+  "/:id/ask-admin-purchase",
+  requireRoles(Role.PROCUREMENT),
+  async (req, res, next) => {
+    try {
+      const { comment } = z.object({ comment: z.string().trim().max(300).optional() }).parse(req.body ?? {});
+      const updated = await requestAdminPurchaseApproval(String(req.params.id), req.user!.id, comment);
+      await recordAudit({
+        actorId: req.user!.id,
+        action: "PROCUREMENT_ASKED_ADMIN_PURCHASE",
+        entityType: "Request",
+        entityId: updated.id,
+      });
+      res.json({ request: updated });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
+router.post(
+  "/:id/admin-purchase-decision",
+  requireRoles(Role.ADMIN),
+  async (req, res, next) => {
+    try {
+      const { approve, comment } = z
+        .object({ approve: z.boolean(), comment: z.string().trim().max(300).optional() })
+        .parse(req.body);
+      const updated = await adminDecidePurchase(String(req.params.id), req.user!.id, approve, comment);
+      await recordAudit({
+        actorId: req.user!.id,
+        action: approve ? "ADMIN_APPROVED_PURCHASE" : "ADMIN_REJECTED_PURCHASE",
+        entityType: "Request",
+        entityId: updated.id,
+        details: { comment },
+      });
+      res.json({ request: updated });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 export default router;

@@ -3,7 +3,6 @@ import { Truck, CheckCircle2, X, Send, Bell } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { useToast } from "../context/ToastContext";
 import StatusBadge from "../components/StatusBadge";
-
 interface OrderMessage {
   id: string;
   message: string;
@@ -87,7 +86,6 @@ export default function SupplierPortalPage() {
       toast.error(error instanceof Error ? error.message : "Failed to send message");
     }
   };
-
   const confirmAvailableAndSetEta = async (po: SupplierPo) => {
     const defaultDate = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
     const expectedDeliveryDate = window.prompt("Expected Delivery Date (YYYY-MM-DD):", defaultDate);

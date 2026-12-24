@@ -5,7 +5,7 @@ import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import StatusBadge from "../components/StatusBadge";
 import type { ItemRecord } from "../types";
-
+import { Fragment,   } from "react";
 interface Supplier {
   id: string;
   name: string;
@@ -23,12 +23,16 @@ interface ShortageLine {
   itemId: string;
   shortageRemaining: number;
   estimatedUnitCost: number;
+  
   item: { id: string; sku: string; name: string; type: "CONSUMABLE" | "ASSET"; unit: string };
   request: {
+     
     id: string;
     requestNumber: string;
     college: { code: string };
     department: { name: string };
+    status: string;
+
   };
 }
 
@@ -48,6 +52,7 @@ interface PurchaseOrder {
   status: string;
   totalCost: number;
   notes: string | null;
+  procurementVerifiedReceiptAt?: string | null;
   financeTransferRef: string | null;
   deliveryDriverName: string | null;
   deliveryDriverPhone: string | null;
@@ -286,7 +291,7 @@ export default function ProcurementPage() {
     setRecvDmgByLine(dmgs);
     setRecvAssetsByLine(assetsMap);
   };
-
+<tbody></tbody> 
   const updateGoodQty = (line: PoLine, qty: number) => {
     const safeQty = Math.max(0, qty);
     setRecvGoodByLine((prev) => ({ ...prev, [line.id]: safeQty }));
@@ -333,13 +338,13 @@ export default function ProcurementPage() {
       toast.error(error instanceof Error ? error.message : "Cancel failed");
     }
   };
-
+ 
   return (
     <div>
       <h2 style={{ marginTop: 0 }}>
         {isStorekeeperOnly ? "Incoming Deliveries (Inventory Receiving Only)" : "Procurement, Suppliers & Goods Receiving"}
       </h2>
-
+ 
       {!isStorekeeperOnly && (
         <section style={{ marginBottom: 26 }}>
           <h3>1. Approved Shortages Waiting for Procurement ({shortages.length})</h3>
@@ -365,7 +370,29 @@ export default function ProcurementPage() {
                     <td style={{ fontWeight: 700, color: "#b91c1c" }}>{s.shortageRemaining} {s.item.unit}</td>
                     {canProcure && (
                       <td>
-                        <button onClick={() => addShortageToPo(s)}>+ Add to PO</button>
+                        {["AWAITING_PROCUREMENT", "PARTIALLY_ISSUED"].includes(s.request.status) && (
+                          <button
+                            onClick={async () => {
+                              await apiFetch(`/api/requests/${s.request.id}/ask-admin-purchase`, { method: "POST", body: JSON.stringify({}) });
+                              toast.success(`Sent ${s.request.requestNumber} to Admin for approval.`);
+                              await loadAll();
+                            }}
+                            style={{ whiteSpace: "nowrap", background: "#d97706", color: "#fff", border: "none" }}
+                          >
+                            Ask Admin Approval
+                          </button>
+                        )}
+                        {s.request.status === "PENDING_ADMIN_PURCHASE" && (
+                          <span style={{ fontSize: 12, color: "#92400e", fontWeight: 600 }}>Waiting Admin Approval</span>
+                        )}
+                        {s.request.status === "ADMIN_APPROVED_FOR_PO" && (
+                          <button
+                            onClick={() => addShortageToPo(s)}
+                            style={{ whiteSpace: "nowrap", background: "#15803d", color: "#fff", border: "none" }}
+                          >
+                            + Add to PO
+                          </button>
+                        )}
                       </td>
                     )}
                   </tr>
@@ -437,14 +464,28 @@ export default function ProcurementPage() {
           <tbody>
             {orders.map((po) => (
               <tr key={po.id}>
+                <Fragment key={po.id}></Fragment>
                 <td style={{ fontWeight: 700 }}>{po.poNumber}</td>
                 <td>{po.supplier.name}</td>
                 <td>
                   {po.lines.map((l) => (
                     <div key={l.id}>
                       {l.item.name}: {l.quantityReceived}/{l.quantityOrdered} {l.item.unit}
-                    </div>
+                      
+                    </div> 
                   ))}
+                  {canProcure && po.receipts.length > 0 && !po.procurementVerifiedReceiptAt && (
+  <button
+    onClick={async () => {
+      await apiFetch(`/api/procurement/orders/${po.id}/verify-store-receipt`, { method: "POST" });
+      toast.success(`Verified Storekeeper received ${po.poNumber}!`);
+      await loadAll();
+    }}
+    style={{ whiteSpace: "nowrap", background: "#15803d", color: "#fff", border: "none" }}
+  >
+    ✓ Confirm Storekeeper Received
+  </button>
+)}
                   {!isStorekeeperOnly && po.financeTransferRef && (
                     <div style={{ fontSize: 12, color: "#15803d", marginTop: 4 }}>
                       ✓ Finance Ref: <code>{po.financeTransferRef}</code>
@@ -470,11 +511,14 @@ export default function ProcurementPage() {
                       Send Order to Supplier
                     </button>
                   )}
-                  {canReceive && ["ORDERED", "DELIVERY_REQUESTED", "SUPPLIER_DELIVERED", "PARTIALLY_RECEIVED"].includes(po.status) && (
-                    <button onClick={() => openReceiveModal(po)} style={{ background: "#0f766e", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 4 }}>
-                      <Truck size={14} /> Receive Goods
-                    </button>
-                  )}
+                 {canReceive && ["SUPPLIER_DELIVERED", "ORDERED", "PARTIALLY_RECEIVED",  ].includes(po.status) && (
+  <button
+    onClick={() => (receivingPo?.id === po.id ? setReceivingPo(null) : openReceiveModal(po))}
+    style={{ whiteSpace: "nowrap", background: "#0f766e", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 4 }}
+  >
+    <Truck size={14} /> {receivingPo?.id === po.id ? "Close Receive ▲" : "Receive Goods ▾"}
+  </button>
+)}  
                   {!isStorekeeperOnly && (
                     <button onClick={() => openMessages(po)}>
                       Messages ({po._count?.messages ?? 0})
@@ -489,7 +533,7 @@ export default function ProcurementPage() {
           </tbody>
         </table>
       </section>
-
+ 
       {!isStorekeeperOnly && openMsgPo && (
         <div style={{ border: "2px solid #2563eb", borderRadius: 10, padding: 16, background: "#f8fafc", marginBottom: 24 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>

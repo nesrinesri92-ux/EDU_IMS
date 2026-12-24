@@ -734,3 +734,64 @@ export async function dispatchPaymentAndDriver(params: {
     },
   });
 }
+export async function requestAdminPurchaseApproval(
+  requestId: string,
+  procurementUserId: string,
+  comment?: string
+) {
+  const reqRecord = await prisma.request.findUnique({ where: { id: requestId } });
+  if (!reqRecord) throw new AppError(404, "Request not found.");
+  if (
+    reqRecord.status !== RequestStatus.AWAITING_PROCUREMENT &&
+    reqRecord.status !== RequestStatus.PARTIALLY_ISSUED
+  ) {
+    throw new AppError(409, `Request status ${reqRecord.status} is not awaiting procurement review.`);
+  }
+
+  return prisma.request.update({
+    where: { id: reqRecord.id },
+    data: {
+      status: RequestStatus.PENDING_ADMIN_PURCHASE,
+      approvalSteps: {
+        create: {
+          level: "PROCUREMENT",
+          decision: ApprovalDecision.SUBMITTED,
+          actorId: procurementUserId,
+          comment: comment?.trim() || "Out of stock — requesting Admin approval to purchase.",
+        },
+      },
+    },
+  });
+}
+
+export async function adminDecidePurchase(
+  requestId: string,
+  adminId: string,
+  approve: boolean,
+  comment?: string
+) {
+  const reqRecord = await prisma.request.findUnique({ where: { id: requestId } });
+  if (!reqRecord) throw new AppError(404, "Request not found.");
+  if (reqRecord.status !== RequestStatus.PENDING_ADMIN_PURCHASE) {
+    throw new AppError(409, "Request is not awaiting Admin purchase approval.");
+  }
+  if (!approve && (!comment || comment.trim().length < 3)) {
+    throw new AppError(400, "A rejection reason is required.");
+  }
+
+  return prisma.request.update({
+    where: { id: reqRecord.id },
+    data: {
+      status: approve ? RequestStatus.ADMIN_APPROVED_FOR_PO : RequestStatus.REJECTED,
+      ...(!approve ? { rejectionReason: comment!.trim() } : {}),
+      approvalSteps: {
+        create: {
+          level: "ADMIN",
+          decision: approve ? ApprovalDecision.APPROVED : ApprovalDecision.REJECTED,
+          actorId: adminId,
+          comment: comment?.trim() || (approve ? "Approved for Procurement PO." : null),
+        },
+      },
+    },
+  });
+}

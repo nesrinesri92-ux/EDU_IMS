@@ -64,7 +64,9 @@ enum RequestStatus {
   APPROVED_FOR_STORE
   PAYMENT_AND_DRIVER
   PARTIALLY_ISSUED
-  AWAITING_PROCUREMENT
+  AWAITING_PROCUREMENT 
+  PENDING_ADMIN_PURCHASE
+  ADMIN_APPROVED_FOR_PO
   READY_FOR_ISSUE
   ISSUED_PENDING_CONFIRMATION
   COMPLETED
@@ -94,8 +96,8 @@ enum PurchaseOrderStatus {
   SUPPLIER_DELIVERED
   PARTIALLY_RECEIVED
   RECEIVED
-  SUPPLIER_UNAVAILABLE
   SUPPLIER_REJECTED
+  SUPPLIER_UNAVAILABLE
   CANCELLED
 }
 enum MaintenanceCategory {
@@ -214,6 +216,7 @@ model User {
   maintenanceRecords  MaintenanceRecord[] @relation("MaintenanceLogger")
   auditLogs           AuditLog[]          @relation("AuditActor")
 financeTransfers PurchaseOrder[] @relation("POFinanceActor")
+procurementReceiptChecks PurchaseOrder[] @relation("POProcurementVerify")
   @@index([role])
   @@index([collegeId])
   @@index([departmentId])
@@ -452,6 +455,9 @@ model PurchaseOrder {
   supplierPaymentRequestedAt DateTime?
   paymentVerifiedAt        DateTime?
   paymentIssueNote         String?
+  procurementVerifiedReceiptAt   DateTime?
+  procurementVerifiedReceiptById String?
+  procurementVerifiedReceiptBy   User? @relation("POProcurementVerify", fields: [procurementVerifiedReceiptById], references: [id], onDelete: SetNull)
   
 
 

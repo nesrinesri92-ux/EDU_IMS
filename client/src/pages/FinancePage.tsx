@@ -43,7 +43,7 @@ interface BudgetTxn {
 export default function FinancePage() {
   const { user } = useAuth();
   const toast = useToast();
-  const canTransfer = user?.role === "FINANCE" || user?.role === "ADMIN";
+  const canTransfer = user?.role === "FINANCE";
 
   const [colleges, setColleges] = useState<CollegeBudgetRow[]>([]);
   const [orders, setOrders] = useState<PendingPoRow[]>([]);

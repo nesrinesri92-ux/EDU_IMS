@@ -87,7 +87,7 @@ function Workspace() {
   const isSupplier = user.role === "SUPPLIER";
   const isStorekeeper = user.role === "STORE_KEEPER";
   const canSeeCatalogue = !isSupplier;
-  const canSeeRequests = !isSupplier;
+  const canSeeRequests = !isSupplier && user.role !== "FINANCE";
   const canSeeMaintenance = !isSupplier && user.role !== "FINANCE";
   const canSeeAssets = ["ADMIN", "STORE_KEEPER", "UNIVERSITY_APPROVER"].includes(user.role);
   const canSeeLedger = ["ADMIN", "STORE_KEEPER", "PROCUREMENT", "UNIVERSITY_APPROVER"].includes(user.role);

@@ -105,7 +105,7 @@ router.patch("/colleges/:id", requireRoles(Role.ADMIN), async (req, res, next) =
 
 router.post(
   "/colleges/:id/budget",
-  requireRoles(Role.ADMIN, Role.FINANCE, Role.UNIVERSITY_APPROVER),
+  requireRoles(Role.FINANCE),
   async (req, res, next) => {
     try {
       const collegeId = String(req.params.id);

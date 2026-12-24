@@ -80,7 +80,7 @@ router.get("/demo-accounts", async (_req, res, next) => {
       return res.json({ accounts: [] });
     }
 
-    const users = await prisma.user.findMany({
+    let users = await prisma.user.findMany({
       where: { isActive: true, isDemoAccount: true },
       orderBy: [{ role: "asc" }, { username: "asc" }],
       select: {
@@ -92,6 +92,23 @@ router.get("/demo-accounts", async (_req, res, next) => {
         supplier: { select: { name: true } },
       },
     });
+
+    // Fallback if DB hasn't been re-seeded after adding isDemoAccount
+    if (users.length === 0) {
+      users = await prisma.user.findMany({
+        where: { isActive: true },
+        orderBy: [{ role: "asc" }, { username: "asc" }],
+        take: 15,
+        select: {
+          username: true,
+          fullName: true,
+          role: true,
+          college: { select: { code: true } },
+          department: { select: { name: true } },
+          supplier: { select: { name: true } },
+        },
+      });
+    }
 
     res.json({ accounts: users });
   } catch (err) {

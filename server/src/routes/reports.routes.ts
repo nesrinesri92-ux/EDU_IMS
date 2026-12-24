@@ -310,6 +310,15 @@ router.get("/dashboard", async (req, res, next) => {
           severity: "warning",
         });
       }
+      for (const r of allRequests.filter((x) => x.status === RequestStatus.PENDING_ADMIN_PURCHASE)) {
+    notifications.push({
+      id: `adm-po-${r.id}`,
+      title: `Admin Purchase Approval Needed: ${r.requestNumber}`,
+      detail: `Procurement asks approval to purchase for ${r.college.code} (${Number(r.totalEstimatedCost).toLocaleString()} ETB).`,
+      targetTab: "requests",
+      severity: "warning",
+    });
+  }
       if (lowStockItems.length > 0) {
         notifications.push({
           id: "st-low",
@@ -351,7 +360,7 @@ router.get("/dashboard", async (req, res, next) => {
         },
       });
     }
-
+ 
     // ==================== 5. FINANCE DASHBOARD ====================
     if (user.role === Role.FINANCE) {
       const pendingPos = purchaseOrders.filter(
@@ -415,6 +424,7 @@ router.get("/dashboard", async (req, res, next) => {
 
     // ==================== 6. PROCUREMENT DASHBOARD ====================
     if (user.role === Role.PROCUREMENT) {
+      
       const shortages = allRequests.filter(
         (r) =>
           (r.status === RequestStatus.AWAITING_PROCUREMENT ||
@@ -486,7 +496,26 @@ router.get("/dashboard", async (req, res, next) => {
           severity: "info",
         });
       }
-
+for (const r of allRequests.filter((x) => x.status === RequestStatus.ADMIN_APPROVED_FOR_PO)) {
+  notifications.push({
+    id: `adm-ok-${r.id}`,
+    title: `Admin Approved Purchase: ${r.requestNumber}`,
+    detail: "You can now create a Purchase Order to a Supplier.",
+    targetTab: "procurement",
+    severity: "info",
+  });
+}
+for (const po of purchaseOrders.filter(
+  (p) => (p.status === PurchaseOrderStatus.RECEIVED || p.status === PurchaseOrderStatus.PARTIALLY_RECEIVED) && !p.procurementVerifiedReceiptAt
+)) {
+  notifications.push({
+    id: `chk-rec-${po.id}`,
+    title: `Verify Storekeeper Received ${po.poNumber}`,
+    detail: "Storekeeper logged delivery into inventory. Confirm receipt in Procurement.",
+    targetTab: "procurement",
+    severity: "info",
+  });
+}
       return res.json({
         role: user.role,
         notifications,
