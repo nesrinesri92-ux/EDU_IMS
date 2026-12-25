@@ -1,9 +1,12 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Wrench } from "lucide-react";
+import { Wrench, Plus } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
+import { useModal } from "../context/ModalContext";
 import StatusBadge from "../components/StatusBadge";
+import AppModal from "../components/AppModal";
+import ShimmerLoader from "../components/ShimmerLoader";
 import type { AssetRecord, ItemRecord } from "../types";
 
 interface MaintenanceRow {
@@ -13,14 +16,13 @@ interface MaintenanceRow {
   status: "RECEIVED" | "IN_REPAIR" | "FIXED" | "RETURNED" | "CANCELLED";
   vehicleOrUnitLabel: string | null;
   odometerOrHours: string | null;
-  responsiblePersonName: string | null;
-  intakeDate: string | null;
-  returnedAt: string | null;
-  returnedToName: string | null;
   issueDescription: string;
   actionTaken: string | null;
   cost: number;
   performedByName: string | null;
+  responsiblePersonName?: string | null;
+  intakeDate?: string;
+  returnedToName?: string | null;
   serviceDate: string;
   nextServiceDate: string | null;
   item: { id: string; sku: string; name: string } | null;
@@ -31,12 +33,15 @@ interface MaintenanceRow {
 export default function MaintenancePage() {
   const { user } = useAuth();
   const toast = useToast();
-  const canEdit = ["ADMIN", "STORE_KEEPER", "PROCUREMENT"].includes(user?.role ?? "");
+  const modal = useModal();
+  const canEdit = ["STORE_KEEPER", "PROCUREMENT"].includes(user?.role ?? "");
 
+  const [loading, setLoading] = useState(true);
   const [records, setRecords] = useState<MaintenanceRow[]>([]);
   const [items, setItems] = useState<ItemRecord[]>([]);
   const [assets, setAssets] = useState<AssetRecord[]>([]);
   const [statusFilter, setStatusFilter] = useState("");
+  const [showAddModal, setShowAddModal] = useState(false);
 
   const [category, setCategory] = useState<MaintenanceRow["category"]>("SERVICE_CARE");
   const [itemId, setItemId] = useState("");
@@ -64,6 +69,8 @@ export default function MaintenancePage() {
       setAssets(aRes.assets);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to load maintenance logs");
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -91,55 +98,57 @@ export default function MaintenancePage() {
           setAssetMaintenance,
         }),
       });
-      toast.success("Maintenance & service record logged.");
+      toast.success("Maintenance reception entry logged.");
       setIssueDescription("");
-      setActionDefaults();
+      setVehicleOrUnitLabel("");
+      setOdometerOrHours("");
+      setResponsiblePersonName("");
+      setPerformedByName("");
+      setCost("0");
+      setNextServiceDate("");
+      setShowAddModal(false);
       await loadAll();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to save record");
     }
   };
 
-  const setActionDefaults = () => {
-    setVehicleOrUnitLabel("");
-    setOdometerOrHours("");
-    setResponsiblePersonName("");
-    setIntakeDate(new Date().toISOString().slice(0, 10));
-    setPerformedByName("");
-    setCost("0");
-    setNextServiceDate("");
-  };
-
-  // Step through RECEIVED -> IN_REPAIR -> FIXED -> RETURNED
   const updateStatus = async (row: MaintenanceRow, status: MaintenanceRow["status"]) => {
     let actionTaken: string | undefined;
-    let returnedToName: string | undefined;
     let restoreAssetAvailable = false;
 
-    if (status === "FIXED") {
-      actionTaken =
-        window.prompt("Work / repair completed summary:", row.actionTaken || "Repaired and tested") ??
-        undefined;
-      if (row.asset?.status === "MAINTENANCE") {
-        restoreAssetAvailable = window.confirm("Restore linked asset status back to AVAILABLE?");
-      }
-    } else if (status === "RETURNED") {
-      const enteredName = window.prompt(
-        "Returned to (recipient name):",
-        row.responsiblePersonName || "Responsible Staff"
-      );
-      if (enteredName === null) return;
-      returnedToName = enteredName.trim() || row.responsiblePersonName || "Responsible Staff";
+    if (status === "FIXED" || status === "RETURNED") {
+      const res = await modal.prompt({
+        title: `${status === "FIXED" ? "Mark Fixed" : "Return to Responsible Person"} — ${row.recordNumber}`,
+        tone: "success",
+        confirmLabel: status === "FIXED" ? "Mark Fixed" : "Confirm Return",
+        fields: [
+          {
+            name: "actionTaken",
+            label: "Work / Repair Summary",
+            type: "textarea",
+            defaultValue: row.actionTaken || "Serviced, tested, and verified working",
+            required: true,
+          },
+        ],
+      });
+      if (!res) return;
+      actionTaken = res.actionTaken;
 
-      if (row.asset?.status === "MAINTENANCE") {
-        restoreAssetAvailable = window.confirm("Restore linked asset status back to AVAILABLE?");
+      if (status === "RETURNED" && row.asset?.status === "MAINTENANCE") {
+        restoreAssetAvailable = await modal.confirm({
+          title: "Restore Asset Status?",
+          message: `Mark ${row.asset.assetTag} as AVAILABLE back in Central Store?`,
+          confirmLabel: "Restore Available",
+          tone: "success",
+        });
       }
     }
 
     try {
       await apiFetch(`/api/maintenance/${row.id}`, {
         method: "PATCH",
-        body: JSON.stringify({ status, actionTaken, returnedToName, restoreAssetAvailable }),
+        body: JSON.stringify({ status, actionTaken, restoreAssetAvailable }),
       });
       toast.success(`Updated ${row.recordNumber} → ${status}`);
       await loadAll();
@@ -148,17 +157,19 @@ export default function MaintenancePage() {
     }
   };
 
+  if (loading) return <ShimmerLoader rows={4} />;
+
   const totalCost = records.reduce((s, r) => s + r.cost, 0);
 
   return (
     <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 16 }}>
         <h2 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
-          <Wrench size={20} color="#c2410c" /> Service Care & Garage Maintenance
+          <Wrench size={20} color="#E67E22" /> Maintenance Reception & Garage Care
         </h2>
-        <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-          <span style={{ fontSize: 13, color: "#475569" }}>
-            Total Upkeep: <strong>{totalCost.toLocaleString()} ETB</strong>
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <span style={{ fontSize: 13, color: "#4F5B67" }}>
+            Total Upkeep: <strong className="tabular-num">{totalCost.toLocaleString()} ETB</strong>
           </span>
           <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
             <option value="">All Statuses</option>
@@ -167,70 +178,26 @@ export default function MaintenancePage() {
             <option value="FIXED">FIXED</option>
             <option value="RETURNED">RETURNED</option>
           </select>
+          {canEdit && (
+            <button
+              onClick={() => setShowAddModal(true)}
+              style={{ background: "#E67E22", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 5 }}
+            >
+              <Plus size={15} /> Log Maintenance
+            </button>
+          )}
         </div>
       </div>
-
-      {canEdit && (
-        <form onSubmit={createEntry} style={{ background: "#f8fafc", padding: 16, borderRadius: 10, border: "1px solid #e2e8f0", marginBottom: 22, display: "grid", gap: 10 }}>
-          <div style={{ fontWeight: 600 }}>Log Service Care / Garage Maintenance</div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
-            <select value={category} onChange={(e) => setCategory(e.target.value as MaintenanceRow["category"])}>
-              <option value="SERVICE_CARE">Service Care</option>
-              <option value="GARAGE_MAINTENANCE">Garage / Vehicle Maintenance</option>
-              <option value="REPAIR">Equipment Repair</option>
-              <option value="INSPECTION">Periodic Inspection</option>
-            </select>
-
-            <select value={itemId} onChange={(e) => setItemId(e.target.value)}>
-              <option value="">-- Optional Linked Item --</option>
-              {items.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
-            </select>
-
-            <select value={assetId} onChange={(e) => setAssetId(e.target.value)}>
-              <option value="">-- Optional Asset Serial --</option>
-              {assets.map((a) => <option key={a.id} value={a.id}>{a.assetTag} ({a.item.name})</option>)}
-            </select>
-
-            <input placeholder="Garage Vehicle / Unit (if not serialized)" value={vehicleOrUnitLabel} onChange={(e) => setVehicleOrUnitLabel(e.target.value)} />
-            <input placeholder="Odometer / Runtime Hrs" value={odometerOrHours} onChange={(e) => setOdometerOrHours(e.target.value)} />
-            <input placeholder="Responsible Person" value={responsiblePersonName} onChange={(e) => setResponsiblePersonName(e.target.value)} />
-            <input type="date" value={intakeDate} onChange={(e) => setIntakeDate(e.target.value)} title="Intake Date" />
-            <input placeholder="Technician / Garage Name" value={performedByName} onChange={(e) => setPerformedByName(e.target.value)} />
-            <input type="number" min={0} step="0.01" placeholder="Cost (ETB)" value={cost} onChange={(e) => setCost(e.target.value)} />
-            <input type="date" value={nextServiceDate} onChange={(e) => setNextServiceDate(e.target.value)} title="Next Service Due Date" />
-          </div>
-
-          <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-            <input
-              placeholder="Issue / service work needed..."
-              value={issueDescription}
-              onChange={(e) => setIssueDescription(e.target.value)}
-              required
-              style={{ flex: 1, minWidth: 260 }}
-            />
-            {assetId && (
-              <label style={{ fontSize: 13, display: "inline-flex", alignItems: "center", gap: 6 }}>
-                <input type="checkbox" checked={setAssetMaintenance} onChange={(e) => setSetAssetMaintenance(e.target.checked)} />
-                Mark Asset as MAINTENANCE
-              </label>
-            )}
-            <button type="submit" style={{ background: "#c2410c", color: "#fff", border: "none", padding: "9px 16px" }}>
-              + Log Service Entry
-            </button>
-          </div>
-        </form>
-      )}
 
       <table>
         <thead>
           <tr>
             <th>Record #</th>
-            <th>Type</th>
+            <th>Category</th>
             <th>Item / Garage Unit</th>
-            <th>Responsible & Intake</th>
-            <th>Issue & Action</th>
+            <th>Responsible Person</th>
+            <th>Issue & Repair Summary</th>
             <th>Cost</th>
-            <th>Next Service</th>
             <th>Status</th>
             {canEdit && <th>Actions</th>}
           </tr>
@@ -238,58 +205,136 @@ export default function MaintenancePage() {
         <tbody>
           {records.map((r) => (
             <tr key={r.id}>
-              <td style={{ fontWeight: 700 }}>{r.recordNumber}</td>
+              <td><code className="mono-id">{r.recordNumber}</code></td>
               <td><code>{r.category}</code></td>
               <td>
                 {r.asset ? `${r.asset.assetTag} (${r.item?.name})` : r.item?.name || r.vehicleOrUnitLabel}
-                {r.odometerOrHours && <div style={{ fontSize: 12, color: "#64748b" }}>{r.odometerOrHours}</div>}
+                {r.odometerOrHours && <div style={{ fontSize: 12, color: "#6B7280" }}>{r.odometerOrHours}</div>}
               </td>
-              <td>
-                <div>{r.responsiblePersonName || "-"}</div>
-                <div style={{ fontSize: 12, color: "#64748b" }}>
-                  In: {r.intakeDate ? new Date(r.intakeDate).toLocaleDateString() : new Date(r.serviceDate).toLocaleDateString()}
-                </div>
-                {r.returnedToName && (
-                  <div style={{ fontSize: 12, color: "#0f766e" }}>
-                    Returned to: {r.returnedToName}
-                    {r.returnedAt ? ` (${new Date(r.returnedAt).toLocaleDateString()})` : ""}
-                  </div>
-                )}
-              </td>
+              <td>{r.responsiblePersonName || r.loggedBy.fullName}</td>
               <td>
                 <div>{r.issueDescription}</div>
-                {r.actionTaken && <div style={{ fontSize: 12, color: "#15803d" }}>Done: {r.actionTaken}</div>}
+                {r.actionTaken && <div style={{ fontSize: 12, color: "#1E8449" }}>Done: {r.actionTaken}</div>}
               </td>
-              <td>{r.cost.toLocaleString()} ETB</td>
-              <td>{r.nextServiceDate ? new Date(r.nextServiceDate).toLocaleDateString() : "-"}</td>
+              <td className="tabular-num">{r.cost.toLocaleString()} ETB</td>
               <td><StatusBadge status={r.status} /></td>
               {canEdit && (
-                <td style={{ display: "flex", gap: 6 }}>
-                  {r.status === "RECEIVED" && (
-                    <button onClick={() => updateStatus(r, "IN_REPAIR")}>Start Repair</button>
-                  )}
-                  {r.status === "IN_REPAIR" && (
-                    <button
-                      onClick={() => updateStatus(r, "FIXED")}
-                      style={{ background: "#15803d", color: "#fff", border: "none" }}
-                    >
-                      Mark Fixed
-                    </button>
-                  )}
-                  {r.status === "FIXED" && (
-                    <button
-                      onClick={() => updateStatus(r, "RETURNED")}
-                      style={{ background: "#0f766e", color: "#fff", border: "none" }}
-                    >
-                      Return
-                    </button>
-                  )}
+                <td>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    {r.status === "RECEIVED" && (
+                      <button onClick={() => updateStatus(r, "IN_REPAIR")}>Start Repair</button>
+                    )}
+                    {(r.status === "RECEIVED" || r.status === "IN_REPAIR") && (
+                      <button onClick={() => updateStatus(r, "FIXED")} style={{ background: "#1ABC9C", color: "#fff", border: "none" }}>
+                        Mark Fixed
+                      </button>
+                    )}
+                    {r.status === "FIXED" && (
+                      <button onClick={() => updateStatus(r, "RETURNED")} style={{ background: "#1E8449", color: "#fff", border: "none" }}>
+                        Return
+                      </button>
+                    )}
+                  </div>
                 </td>
               )}
             </tr>
           ))}
         </tbody>
       </table>
+
+      {/* Log Maintenance Popup Modal */}
+      {showAddModal && (
+        <AppModal
+          title="Log Maintenance Reception / Garage Entry"
+          subtitle="Record material received for repair, responsible person & intake date"
+          accent="#E67E22"
+          onClose={() => setShowAddModal(false)}
+        >
+          <form onSubmit={createEntry} style={{ display: "grid", gap: 12 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 10 }}>
+              <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+                Category
+                <select value={category} onChange={(e) => setCategory(e.target.value as MaintenanceRow["category"])}>
+                  <option value="SERVICE_CARE">Service Care</option>
+                  <option value="GARAGE_MAINTENANCE">Garage / Vehicle Maintenance</option>
+                  <option value="REPAIR">Equipment Repair</option>
+                  <option value="INSPECTION">Periodic Inspection</option>
+                </select>
+              </label>
+
+              <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+                Linked Item (optional)
+                <select value={itemId} onChange={(e) => setItemId(e.target.value)}>
+                  <option value="">-- Select Item --</option>
+                  {items.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+                </select>
+              </label>
+
+              <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+                Linked Asset Serial (optional)
+                <select value={assetId} onChange={(e) => setAssetId(e.target.value)}>
+                  <option value="">-- Select Asset --</option>
+                  {assets.map((a) => <option key={a.id} value={a.id}>{a.assetTag} ({a.item.name})</option>)}
+                </select>
+              </label>
+
+              <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+                Garage Vehicle / Unit Label
+                <input placeholder="e.g. University Bus #02" value={vehicleOrUnitLabel} onChange={(e) => setVehicleOrUnitLabel(e.target.value)} />
+              </label>
+
+              <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+                Responsible Person
+                <input placeholder="Who handed it over" value={responsiblePersonName} onChange={(e) => setResponsiblePersonName(e.target.value)} />
+              </label>
+
+              <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+                Intake Date
+                <input type="date" value={intakeDate} onChange={(e) => setIntakeDate(e.target.value)} />
+              </label>
+
+              <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+                Odometer / Runtime Hrs
+                <input placeholder="e.g. 84,210 km" value={odometerOrHours} onChange={(e) => setOdometerOrHours(e.target.value)} />
+              </label>
+
+              <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+                Technician / Garage
+                <input placeholder="Workshop / Garage" value={performedByName} onChange={(e) => setPerformedByName(e.target.value)} />
+              </label>
+
+              <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+                Estimated Cost (ETB)
+                <input type="number" min={0} step="0.01" value={cost} onChange={(e) => setCost(e.target.value)} />
+              </label>
+
+              <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+                Next Service Date
+                <input type="date" value={nextServiceDate} onChange={(e) => setNextServiceDate(e.target.value)} />
+              </label>
+            </div>
+
+            <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+              Issue / Service Work Needed
+              <textarea rows={2} placeholder="Describe the fault or service needed..." value={issueDescription} onChange={(e) => setIssueDescription(e.target.value)} required minLength={3} />
+            </label>
+
+            {assetId && (
+              <label style={{ fontSize: 13, display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <input type="checkbox" checked={setAssetMaintenance} onChange={(e) => setSetAssetMaintenance(e.target.checked)} />
+                Mark Asset as MAINTENANCE (deduct from available store count)
+              </label>
+            )}
+
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button type="button" onClick={() => setShowAddModal(false)}>Cancel</button>
+              <button type="submit" style={{ background: "#E67E22", color: "#fff", border: "none" }}>
+                Save Reception Entry
+              </button>
+            </div>
+          </form>
+        </AppModal>
+      )}
     </div>
   );
 }

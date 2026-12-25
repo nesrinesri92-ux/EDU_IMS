@@ -222,24 +222,7 @@ function Workspace() {
           </nav>
         </div>
 
-        <button
-          onClick={() => logout()}
-          title="Sign Out"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: sidebarCollapsed ? "center" : "flex-start",
-            gap: 8,
-            padding: "10px 12px",
-            background: "#162638",
-            color: "#f8fafc",
-            border: "none",
-            borderRadius: 8,
-          }}
-        >
-          <LogOut size={16} />
-          {!sidebarCollapsed && <span>Sign Out</span>}
-        </button>
+         
       </aside>
 
       <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, background: "#F9FAFB" }}>
@@ -338,6 +321,23 @@ function Workspace() {
               <UserAvatar fullName={user.fullName} avatarUrl={user.avatarUrl} size={22} />
               <span style={{ fontSize: 12, fontWeight: 600 }}>{user.username}</span>
             </button>
+            <button
+           onClick={() => logout()}
+           title="Sign Out"
+           style={{
+             display: "inline-flex",
+             alignItems: "center",
+             gap: 6,
+             padding: "6px 12px",
+             background: "#E74C3C",
+             borderColor: "#E74C3C",
+             color: "#FFFFFF",
+             fontSize: 13,
+             fontWeight: 600,
+           }}
+         >
+           <LogOut size={14} /> Sign Out
+         </button>
           </div>
         </header>
 

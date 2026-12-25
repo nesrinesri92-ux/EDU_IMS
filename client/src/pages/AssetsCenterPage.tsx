@@ -4,7 +4,8 @@ import { apiFetch } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 import Code39Barcode from "../components/Code39Barcode";
 import type { AssetCondition, AssetStatus } from "../types";
-
+import {useModal} from "../context/ModalContext";
+import {useToast} from "../context/ToastContext";
 interface FullAssetRow {
   id: string;
   assetTag: string;
@@ -19,7 +20,8 @@ interface FullAssetRow {
 export default function AssetsCenterPage() {
   const { user } = useAuth();
   const canManage = user?.role === "ADMIN" || user?.role === "STORE_KEEPER";
-
+  const modal = useModal();
+  const  toast= useToast();
   const [assets, setAssets] = useState<FullAssetRow[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>("");
   const [search, setSearch] = useState("");
@@ -49,28 +51,32 @@ export default function AssetsCenterPage() {
   });
 
   const handleReturn = async (asset: FullAssetRow) => {
-    const cond = window.prompt(
-      `Return ${asset.assetTag} from ${asset.currentHolder?.fullName}. Condition (GOOD, FAIR, POOR, DAMAGED, LOST):`,
-      "GOOD"
-    );
-    if (!cond) return;
-    setErr(null);
-    setMsg(null);
-    try {
-      await apiFetch("/api/stock/asset/return", {
-        method: "POST",
-        body: JSON.stringify({
-          assetId: asset.id,
-          condition: cond.trim().toUpperCase(),
-          reason: "Returned via Asset Custody Center",
-        }),
-      });
-      setMsg(`Asset ${asset.assetTag} returned.`);
-      await loadAssets();
-    } catch (error) {
-      setErr(error instanceof Error ? error.message : "Return failed");
-    }
-  };
+  const res = await modal.prompt({
+    title: `Return Asset — ${asset.assetTag}`,
+    message: `Currently held by ${asset.currentHolder?.fullName}. Enter return condition (GOOD, FAIR, POOR, DAMAGED, LOST).`,
+    tone: "primary",
+    confirmLabel: "Return to Store",
+    fields: [
+      { name: "condition", label: "Condition", defaultValue: "GOOD", required: true },
+      { name: "reason", label: "Return Note", defaultValue: "Returned via Asset Custody Center", required: true },
+    ],
+  });
+  if (!res) return;
+  try {
+    await apiFetch("/api/stock/asset/return", {
+      method: "POST",
+      body: JSON.stringify({
+        assetId: asset.id,
+        condition: res.condition.trim().toUpperCase(),
+        reason: res.reason,
+      }),
+    });
+    toast.success(`Asset ${asset.assetTag} returned.`);
+    await loadAssets();
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : "Return failed");
+  }
+};
 
   const handleStatusChange = async (
     asset: FullAssetRow,

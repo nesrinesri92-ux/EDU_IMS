@@ -1,5 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { Plus } from "lucide-react";
 import { apiFetch } from "../lib/api";
+import { useToast } from "../context/ToastContext";
+import { useModal } from "../context/ModalContext";
+import AppModal from "../components/AppModal";
+import UserAvatar from "../components/UserAvatar";
+import ShimmerLoader from "../components/ShimmerLoader";
 import type { CollegeWithDepts, ManagedUser, Role, SupplierSummary } from "../types";
 
 const ROLES: Role[] = [
@@ -10,16 +16,19 @@ const ROLES: Role[] = [
   "COLLEGE_APPROVER",
   "UNIVERSITY_APPROVER",
   "PROCUREMENT",
-  "SUPPLIER",
   "FINANCE",
+  "SUPPLIER",
 ];
 
 export default function AdminUsersPage() {
+  const toast = useToast();
+  const modal = useModal();
+
+  const [loading, setLoading] = useState(true);
   const [users, setUsers] = useState<ManagedUser[]>([]);
   const [colleges, setColleges] = useState<CollegeWithDepts[]>([]);
   const [suppliers, setSuppliers] = useState<SupplierSummary[]>([]);
-  const [msg, setMsg] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [showCreateModal, setShowCreateModal] = useState(false);
 
   const [username, setUsername] = useState("");
   const [fullName, setFullName] = useState("");
@@ -50,7 +59,9 @@ export default function AdminUsersPage() {
         setSupplierId(sRes.suppliers[0].id);
       }
     } catch (error) {
-      setErr(error instanceof Error ? error.message : "Failed to load users");
+      toast.error(error instanceof Error ? error.message : "Failed to load users");
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -79,13 +90,8 @@ export default function AdminUsersPage() {
 
   const createUser = async (e: FormEvent) => {
     e.preventDefault();
-    setMsg(null);
-    setErr(null);
-
     const effectiveCollegeId = needsCollege ? (collegeId || colleges[0]?.id || null) : null;
-    const effectiveDeptId = needsDept
-      ? (departmentId || selectedCollege?.departments[0]?.id || null)
-      : null;
+    const effectiveDeptId = needsDept ? (departmentId || selectedCollege?.departments[0]?.id || null) : null;
     const effectiveSupplierId = needsSupplier ? (supplierId || suppliers[0]?.id || null) : null;
 
     try {
@@ -106,128 +112,84 @@ export default function AdminUsersPage() {
       setUsername("");
       setFullName("");
       setEmail("");
-      setMsg(
-        isDemoAccount
-          ? "User created and added to Login Demo Accounts!"
-          : "User created successfully!"
-      );
+      setShowCreateModal(false);
+      toast.success(isDemoAccount ? "User created & added to Demo Accounts!" : "User created!");
       await load();
     } catch (error) {
-      setErr(error instanceof Error ? error.message : "Failed to create user");
+      toast.error(error instanceof Error ? error.message : "Failed to create user");
     }
   };
 
   const toggleActive = async (u: ManagedUser) => {
-    setErr(null);
-    setMsg(null);
+    const ok = await modal.confirm({
+      title: u.isActive ? `Disable ${u.username}?` : `Enable ${u.username}?`,
+      message: u.isActive
+        ? "This user will immediately lose access to the system."
+        : "This user will be allowed to sign in again.",
+      confirmLabel: u.isActive ? "Disable User" : "Enable User",
+      tone: u.isActive ? "danger" : "success",
+    });
+    if (!ok) return;
     try {
-      await apiFetch(`/api/users/${u.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ isActive: !u.isActive }),
-      });
+      await apiFetch(`/api/users/${u.id}`, { method: "PATCH", body: JSON.stringify({ isActive: !u.isActive }) });
+      toast.success(`Updated ${u.username}.`);
       await load();
     } catch (error) {
-      setErr(error instanceof Error ? error.message : "Update failed");
+      toast.error(error instanceof Error ? error.message : "Update failed");
     }
   };
 
   const toggleDemo = async (u: ManagedUser) => {
-    setErr(null);
-    setMsg(null);
     try {
-      await apiFetch(`/api/users/${u.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ isDemoAccount: !u.isDemoAccount }),
-      });
+      await apiFetch(`/api/users/${u.id}`, { method: "PATCH", body: JSON.stringify({ isDemoAccount: !u.isDemoAccount }) });
+      toast.success(`Demo switcher updated for ${u.username}.`);
       await load();
     } catch (error) {
-      setErr(error instanceof Error ? error.message : "Update failed");
+      toast.error(error instanceof Error ? error.message : "Update failed");
     }
   };
 
   const resetPassword = async (u: ManagedUser) => {
-    const newPassword = window.prompt(`Enter new temporary password (min 8 chars) for ${u.username}:`);
-    if (!newPassword) return;
-    setErr(null);
-    setMsg(null);
+    const res = await modal.prompt({
+      title: `Reset Password — ${u.username}`,
+      message: "Set a temporary password (at least 8 characters) and clear any login lockout.",
+      tone: "warning",
+      confirmLabel: "Reset Password",
+      fields: [
+        { name: "newPassword", label: "New Temporary Password", type: "text", defaultValue: "Inventory@2026", required: true, minLength: 8 },
+      ],
+    });
+    if (!res) return;
     try {
-      const res = await apiFetch<{ message: string }>(`/api/users/${u.id}/reset-password`, {
+      const out = await apiFetch<{ message: string }>(`/api/users/${u.id}/reset-password`, {
         method: "POST",
-        body: JSON.stringify({ newPassword }),
+        body: JSON.stringify({ newPassword: res.newPassword }),
       });
-      setMsg(res.message);
+      toast.success(out.message);
       await load();
     } catch (error) {
-      setErr(error instanceof Error ? error.message : "Reset failed");
+      toast.error(error instanceof Error ? error.message : "Reset failed");
     }
   };
 
+  if (loading) return <ShimmerLoader rows={5} />;
+
   return (
     <div>
-      <h2 style={{ marginTop: 0 }}>User Management</h2>
-      {msg && <p style={{ color: "#15803d", background: "#dcfce7", padding: 10, borderRadius: 8 }}>{msg}</p>}
-      {err && <p style={{ color: "#991b1b", background: "#fee2e2", padding: 10, borderRadius: 8 }}>{err}</p>}
-
-      <form onSubmit={createUser} style={{ background: "#f8fafc", padding: 16, borderRadius: 10, border: "1px solid #e2e8f0", marginBottom: 24, display: "grid", gap: 10 }}>
-        <div style={{ fontWeight: 600, fontSize: 14 }}>Create New Account</div>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
-          <input placeholder="Username (min 3, no spaces)" value={username} onChange={(e) => setUsername(e.target.value)} required />
-          <input placeholder="Full Name" value={fullName} onChange={(e) => setFullName(e.target.value)} required />
-          <input placeholder="Email (optional)" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-          <input placeholder="Password (min 8 chars)" type="text" value={password} onChange={(e) => setPassword(e.target.value)} required />
-
-          <select value={role} onChange={(e) => handleRoleChange(e.target.value as Role)}>
-            {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
-          </select>
-
-          {needsCollege && (
-            <select
-              value={collegeId}
-              onChange={(e) => {
-                const cid = e.target.value;
-                setCollegeId(cid);
-                const col = colleges.find((c) => c.id === cid);
-                setDepartmentId(col?.departments[0]?.id ?? "");
-              }}
-            >
-              {colleges.map((c) => <option key={c.id} value={c.id}>{c.code} - {c.name}</option>)}
-            </select>
-          )}
-
-          {needsDept && (
-            <select value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
-              {selectedCollege?.departments.map((d) => <option key={d.id} value={d.id}>{d.code} - {d.name}</option>)}
-            </select>
-          )}
-
-          {needsSupplier && (
-            <select value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
-              {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select>
-          )}
-        </div>
-
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
-          <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, cursor: "pointer" }}>
-            <input
-              type="checkbox"
-              checked={isDemoAccount}
-              onChange={(e) => setIsDemoAccount(e.target.checked)}
-            />
-            Show in Login Demo Accounts switcher
-          </label>
-
-          <button type="submit" style={{ background: "#1d4ed8", color: "#fff", border: "none", padding: "9px 16px" }}>
-            + Create User
-          </button>
-        </div>
-      </form>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
+        <h2 style={{ margin: 0 }}>User Management ({users.length})</h2>
+        <button
+          onClick={() => setShowCreateModal(true)}
+          style={{ background: "#1A73E8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 6 }}
+        >
+          <Plus size={16} /> Create User
+        </button>
+      </div>
 
       <table>
         <thead>
           <tr>
-            <th>Username</th>
-            <th>Full Name</th>
+            <th>User</th>
             <th>Role</th>
             <th>Scope</th>
             <th>Demo Switcher</th>
@@ -238,8 +200,15 @@ export default function AdminUsersPage() {
         <tbody>
           {users.map((u) => (
             <tr key={u.id}>
-              <td style={{ fontWeight: 600 }}>{u.username}</td>
-              <td>{u.fullName}</td>
+              <td>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <UserAvatar fullName={u.fullName} avatarUrl={u.avatarUrl} size={32} />
+                  <div>
+                    <div style={{ fontWeight: 600 }}>{u.fullName}</div>
+                    <code className="mono-id">{u.username}</code>
+                  </div>
+                </div>
+              </td>
               <td><code>{u.role}</code></td>
               <td>
                 {u.supplier
@@ -256,22 +225,104 @@ export default function AdminUsersPage() {
                 </button>
               </td>
               <td>
-                <span style={{ color: u.isActive ? "#15803d" : "#b91c1c", fontWeight: 600 }}>
+                <span style={{ color: u.isActive ? "#1E8449" : "#E74C3C", fontWeight: 600 }}>
                   {u.isActive ? "Active" : "Disabled"}
                 </span>
               </td>
-              <td style={{ display: "flex", gap: 6 }}>
-                <button onClick={() => toggleActive(u)}>
-                  {u.isActive ? "Disable" : "Enable"}
-                </button>
-                <button onClick={() => resetPassword(u)}>
-                  Reset PW
-                </button>
+              <td>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <button onClick={() => toggleActive(u)}>{u.isActive ? "Disable" : "Enable"}</button>
+                  <button onClick={() => resetPassword(u)}>Reset PW</button>
+                </div>
               </td>
             </tr>
           ))}
         </tbody>
       </table>
+
+      {/* Create User Popup Modal */}
+      {showCreateModal && (
+        <AppModal
+          title="Create New User Account"
+          subtitle="Assign role, college/department or supplier scope"
+          accent="#1A73E8"
+          onClose={() => setShowCreateModal(false)}
+        >
+          <form onSubmit={createUser} style={{ display: "grid", gap: 12 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 10 }}>
+              <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+                Username (min 3, no spaces)
+                <input value={username} onChange={(e) => setUsername(e.target.value)} required minLength={3} autoFocus />
+              </label>
+              <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+                Full Name
+                <input value={fullName} onChange={(e) => setFullName(e.target.value)} required />
+              </label>
+              <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+                Email (optional)
+                <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+              </label>
+              <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+                Password (min 8 chars)
+                <input type="text" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} />
+              </label>
+              <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+                Role
+                <select value={role} onChange={(e) => handleRoleChange(e.target.value as Role)}>
+                  {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+                </select>
+              </label>
+
+              {needsCollege && (
+                <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+                  College
+                  <select
+                    value={collegeId}
+                    onChange={(e) => {
+                      const cid = e.target.value;
+                      setCollegeId(cid);
+                      const col = colleges.find((c) => c.id === cid);
+                      setDepartmentId(col?.departments[0]?.id ?? "");
+                    }}
+                  >
+                    {colleges.map((c) => <option key={c.id} value={c.id}>{c.code} - {c.name}</option>)}
+                  </select>
+                </label>
+              )}
+
+              {needsDept && (
+                <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+                  Department
+                  <select value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
+                    {selectedCollege?.departments.map((d) => <option key={d.id} value={d.id}>{d.code} - {d.name}</option>)}
+                  </select>
+                </label>
+              )}
+
+              {needsSupplier && (
+                <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+                  Linked Supplier
+                  <select value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
+                    {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  </select>
+                </label>
+              )}
+            </div>
+
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13, cursor: "pointer" }}>
+              <input type="checkbox" checked={isDemoAccount} onChange={(e) => setIsDemoAccount(e.target.checked)} />
+              Show in Login Demo Accounts switcher
+            </label>
+
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 6 }}>
+              <button type="button" onClick={() => setShowCreateModal(false)}>Cancel</button>
+              <button type="submit" style={{ background: "#1A73E8", color: "#fff", border: "none", fontWeight: 600 }}>
+                Create Account
+              </button>
+            </div>
+          </form>
+        </AppModal>
+      )}
     </div>
   );
 }
