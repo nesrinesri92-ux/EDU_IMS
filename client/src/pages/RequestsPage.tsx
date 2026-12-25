@@ -219,7 +219,7 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
       toast.error(error instanceof Error ? error.message : "Action failed");
     }
   };
-
+ 
   const handleStoreFulfill = async (reqId: string) => {
     try {
       await apiFetch(`/api/requests/${reqId}/store-process`, {
@@ -228,13 +228,14 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
       });
       setSelectedAssetsByLine({});
       setShortageModalReq(null);
+      setSelectedReq(null);
       toast.success("Issued from store! Requester notified.");
       flashRow(reqId);
       await loadAll();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Fulfillment failed");
     }
-  };
+  }; 
 
   const handlePaymentDriver = async (reqId: string) => {
     const res = await modal.prompt({
@@ -362,10 +363,25 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
 
         {isStore && ["APPROVED_FOR_STORE", "PARTIALLY_ISSUED", "READY_FOR_ISSUE"].includes(r.status) && (
           <button
-            onClick={() => {
-              if (hasShortage) setShortageModalReq(r);
-              else if (needsSerialPick) setSelectedReq(r);
-              else handleStoreFulfill(r.id);
+           onClick={() => {
+              if (hasShortage) {
+                setShortageModalReq(r);
+              } else if (needsSerialPick) {
+                const preselected: Record<string, string[]> = {};
+                for (const l of r.lines) {
+                  if (l.item.type === "ASSET") {
+                    const rem = l.quantityRequested - l.quantityIssued;
+                    preselected[l.id] = availableAssets
+                      .filter((a) => a.itemId === l.itemId)
+                      .slice(0, rem)
+                      .map((a) => a.id);
+                  }
+                }
+                setSelectedAssetsByLine(preselected);
+                setSelectedReq(r);
+              } else {
+                handleStoreFulfill(r.id);
+              }
             }}
             style={{ whiteSpace: "nowrap", background: hasShortage ? "#E67E22" : "#1E8449", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 5 }}
           >
@@ -425,7 +441,7 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
           )}
 
         <button onClick={() => setSelectedReq(r)} style={{ whiteSpace: "nowrap" }}>
-          Inspect & Timeline
+          Inspect  
         </button>
       </div>
     );

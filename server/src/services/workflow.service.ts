@@ -531,7 +531,19 @@ export async function processStoreFulfillment(params: {
         totalIssuedAcrossAllLines += newIssued;
         totalRemainingAcrossAllLines += line.quantityRequested - newIssued;
       } else {
-        const chosenAssetIds = params.selectedAssetIdsByLine?.[line.id] ?? [];
+        let chosenAssetIds = params.selectedAssetIdsByLine?.[line.id] ?? [];
+
+        // If Storekeeper clicked Issue without ticking serials, auto-pick available units in store
+        if (chosenAssetIds.length === 0) {
+          const autoAvailable = await tx.asset.findMany({
+            where: { itemId: line.itemId, status: "AVAILABLE" },
+            orderBy: { assetTag: "asc" },
+            take: remaining,
+            select: { id: true },
+          });
+          chosenAssetIds = autoAvailable.map((a) => a.id);
+        }
+
         if (chosenAssetIds.length > remaining) {
           throw new AppError(400, `Too many assets selected for ${line.item.name}.`);
         }

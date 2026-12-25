@@ -40,7 +40,13 @@ router.get(
     }
   }
 );
-
+const storeVisibleStatuses: PurchaseOrderStatus[] = [
+      PurchaseOrderStatus.ORDERED,
+      PurchaseOrderStatus.DELIVERY_REQUESTED,
+      PurchaseOrderStatus.SUPPLIER_DELIVERED,
+      PurchaseOrderStatus.PARTIALLY_RECEIVED,
+      PurchaseOrderStatus.RECEIVED,
+    ];
 router.get("/orders", async (req, res, next) => {
   try {
     const isStorekeeper = req.user!.role === Role.STORE_KEEPER;

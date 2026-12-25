@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Plus } from "lucide-react";
+import { Plus, Search } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { useToast } from "../context/ToastContext";
 import { useModal } from "../context/ModalContext";
@@ -20,6 +20,18 @@ const ROLES: Role[] = [
   "SUPPLIER",
 ];
 
+const ROLE_RING_COLORS: Record<string, string> = {
+  ADMIN: "#F3E8FF",
+  STORE_KEEPER: "#CCFBF1",
+  STAFF: "#DBEAFE",
+  DEPT_HEAD: "#FEF9C3",
+  COLLEGE_APPROVER: "#E0E7FF",
+  UNIVERSITY_APPROVER: "#FCE7F3",
+  PROCUREMENT: "#FFEDD5",
+  FINANCE: "#DCFCE7",
+  SUPPLIER: "#F1F5F9",
+};
+
 export default function AdminUsersPage() {
   const toast = useToast();
   const modal = useModal();
@@ -28,6 +40,8 @@ export default function AdminUsersPage() {
   const [users, setUsers] = useState<ManagedUser[]>([]);
   const [colleges, setColleges] = useState<CollegeWithDepts[]>([]);
   const [suppliers, setSuppliers] = useState<SupplierSummary[]>([]);
+  const [search, setSearch] = useState("");
+  const [viewMode, setViewMode] = useState<"cards" | "table">("cards");
   const [showCreateModal, setShowCreateModal] = useState(false);
 
   const [username, setUsername] = useState("");
@@ -174,73 +188,161 @@ export default function AdminUsersPage() {
 
   if (loading) return <ShimmerLoader rows={5} />;
 
+  const filtered = users.filter((u) => {
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      u.fullName.toLowerCase().includes(q) ||
+      u.username.toLowerCase().includes(q) ||
+      u.role.toLowerCase().includes(q)
+    );
+  });
+
+  const scopeOf = (u: ManagedUser) =>
+    u.supplier
+      ? u.supplier.name
+      : u.department
+      ? `${u.college?.code} / ${u.department.name}`
+      : u.college
+      ? u.college.name
+      : "Central University";
+
   return (
     <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
-        <h2 style={{ margin: 0 }}>User Management ({users.length})</h2>
-        <button
-          onClick={() => setShowCreateModal(true)}
-          style={{ background: "#1A73E8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 6 }}
-        >
-          <Plus size={16} /> Create User
-        </button>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 18 }}>
+        <h2 style={{ margin: 0 }}>Directory & User Accounts ({filtered.length})</h2>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", border: "1px solid #D1D5DB", borderRadius: 8, padding: "2px 10px", background: "#fff" }}>
+            <Search size={14} color="#6B7280" />
+            <input placeholder="Search users..." value={search} onChange={(e) => setSearch(e.target.value)} style={{ border: "none", boxShadow: "none", width: 150 }} />
+          </div>
+          <button onClick={() => setViewMode(viewMode === "cards" ? "table" : "cards")}>
+            {viewMode === "cards" ? "Table View" : "Card Grid"}
+          </button>
+          <button
+            onClick={() => setShowCreateModal(true)}
+            style={{ background: "#1A73E8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 6 }}
+          >
+            <Plus size={16} /> Create User
+          </button>
+        </div>
       </div>
 
-      <table>
-        <thead>
-          <tr>
-            <th>User</th>
-            <th>Role</th>
-            <th>Scope</th>
-            <th>Demo Switcher</th>
-            <th>Status</th>
-            <th>Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {users.map((u) => (
-            <tr key={u.id}>
-              <td>
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <UserAvatar fullName={u.fullName} avatarUrl={u.avatarUrl} size={32} />
-                  <div>
-                    <div style={{ fontWeight: 600 }}>{u.fullName}</div>
-                    <code className="mono-id">{u.username}</code>
+      {viewMode === "cards" ? (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: 16 }}>
+          {filtered.map((u, idx) => (
+            <div
+              key={u.id}
+              className="hover-card"
+              style={{
+                background: "#FFFFFF",
+                border: "1px solid #E5E7EB",
+                borderRadius: 12,
+                padding: 20,
+                boxShadow: "0 2px 10px rgba(13, 27, 42, 0.05)",
+                display: "grid",
+                gap: 14,
+                animation: "rowSlideIn 180ms ease-out both",
+                animationDelay: `${Math.min(idx, 10) * 20}ms`,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                <div
+                  style={{
+                    width: 56,
+                    height: 56,
+                    borderRadius: "50%",
+                    background: ROLE_RING_COLORS[u.role] ?? "#EFF6FF",
+                    display: "grid",
+                    placeItems: "center",
+                    flexShrink: 0,
+                  }}
+                >
+                  <UserAvatar fullName={u.fullName} avatarUrl={u.avatarUrl} size={46} />
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 16, fontWeight: 700, color: "#0D1B2A" }}>{u.fullName}</div>
+                  <div style={{ fontSize: 13, color: "#6B7280", marginTop: 2 }}>
+                    {u.role.replaceAll("_", " ")} @ {scopeOf(u)}
                   </div>
                 </div>
-              </td>
-              <td><code>{u.role}</code></td>
-              <td>
-                {u.supplier
-                  ? `Supplier: ${u.supplier.name}`
-                  : u.department
-                  ? `${u.college?.code} / ${u.department.name}`
-                  : u.college
-                  ? u.college.name
-                  : "University-wide"}
-              </td>
-              <td>
-                <button onClick={() => toggleDemo(u)} style={{ fontSize: 12 }}>
-                  {u.isDemoAccount ? "Demo: ON" : "Demo: OFF"}
-                </button>
-              </td>
-              <td>
-                <span style={{ color: u.isActive ? "#1E8449" : "#E74C3C", fontWeight: 600 }}>
-                  {u.isActive ? "Active" : "Disabled"}
-                </span>
-              </td>
-              <td>
-                <div style={{ display: "flex", gap: 6 }}>
-                  <button onClick={() => toggleActive(u)}>{u.isActive ? "Disable" : "Enable"}</button>
-                  <button onClick={() => resetPassword(u)}>Reset PW</button>
-                </div>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+              </div>
 
-      {/* Create User Popup Modal */}
+              <div style={{ fontSize: 13, color: "#4F5B67", lineHeight: 1.5 }}>
+                <div style={{ fontWeight: 600, color: "#1F2937", marginBottom: 4 }}>
+                  Username: <code className="mono-id">{u.username}</code>
+                </div>
+                <div>
+                  Status:{" "}
+                  <strong style={{ color: u.isActive ? "#1E8449" : "#E74C3C" }}>
+                    {u.isActive ? "Active Account" : "Disabled"}
+                  </strong>{" "}
+                  • Demo Switcher: <strong>{u.isDemoAccount ? "ON" : "OFF"}</strong>
+                </div>
+              </div>
+
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", paddingTop: 10, borderTop: "1px solid #F3F4F6" }}>
+                <button onClick={() => toggleDemo(u)} style={{ fontSize: 12, padding: "5px 10px" }}>
+                  {u.isDemoAccount ? "Hide Demo" : "Add Demo"}
+                </button>
+                <button onClick={() => resetPassword(u)} style={{ fontSize: 12, padding: "5px 10px" }}>
+                  Reset PW
+                </button>
+                <button
+                  onClick={() => toggleActive(u)}
+                  style={{
+                    fontSize: 12,
+                    padding: "5px 10px",
+                    color: u.isActive ? "#E74C3C" : "#1E8449",
+                    borderColor: u.isActive ? "#FECACA" : "#BBF7D0",
+                  }}
+                >
+                  {u.isActive ? "Disable" : "Enable"}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>User</th>
+              <th>Role</th>
+              <th>Scope</th>
+              <th>Demo Switcher</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.map((u) => (
+              <tr key={u.id}>
+                <td>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    <UserAvatar fullName={u.fullName} avatarUrl={u.avatarUrl} size={32} />
+                    <div>
+                      <div style={{ fontWeight: 600 }}>{u.fullName}</div>
+                      <code className="mono-id">{u.username}</code>
+                    </div>
+                  </div>
+                </td>
+                <td><code>{u.role}</code></td>
+                <td>{scopeOf(u)}</td>
+                <td><button onClick={() => toggleDemo(u)} style={{ fontSize: 12 }}>{u.isDemoAccount ? "Demo: ON" : "Demo: OFF"}</button></td>
+                <td><span style={{ color: u.isActive ? "#1E8449" : "#E74C3C", fontWeight: 600 }}>{u.isActive ? "Active" : "Disabled"}</span></td>
+                <td>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button onClick={() => toggleActive(u)}>{u.isActive ? "Disable" : "Enable"}</button>
+                    <button onClick={() => resetPassword(u)}>Reset PW</button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
       {showCreateModal && (
         <AppModal
           title="Create New User Account"
