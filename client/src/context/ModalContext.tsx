@@ -60,12 +60,14 @@ type ActiveModal =
 export function ModalProvider({ children }: { children: ReactNode }) {
   const [active, setActive] = useState<ActiveModal | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
+  const [shake, setShake] = useState(false);
   const resolverRef = useRef<((result: unknown) => void) | null>(null);
 
   const closeWith = useCallback((result: unknown) => {
     const resolve = resolverRef.current;
     resolverRef.current = null;
     setActive(null);
+    setShake(false);
     resolve?.(result);
   }, []);
 
@@ -109,6 +111,11 @@ export function ModalProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const triggerShake = () => {
+    setShake(true);
+    window.setTimeout(() => setShake(false), 320);
+  };
+
   const toneColor = active ? TONE_COLORS[active.opts.tone ?? "primary"] : "#1A73E8";
 
   return (
@@ -119,7 +126,10 @@ export function ModalProvider({ children }: { children: ReactNode }) {
           className="modal-overlay"
           onClick={() => closeWith(active.kind === "confirm" ? false : null)}
         >
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+          <div
+            className={`modal-card ${shake ? "error-shake" : ""}`}
+            onClick={(e) => e.stopPropagation()}
+          >
             <div
               style={{
                 background: "#0D1B2A",
@@ -131,7 +141,9 @@ export function ModalProvider({ children }: { children: ReactNode }) {
                 alignItems: "center",
               }}
             >
-              <strong style={{ fontSize: 16 }}>{active.opts.title}</strong>
+              <strong className="stagger-title" style={{ fontSize: 16 }}>
+                {active.opts.title}
+              </strong>
               <button
                 type="button"
                 onClick={() => closeWith(active.kind === "confirm" ? false : null)}
@@ -142,42 +154,49 @@ export function ModalProvider({ children }: { children: ReactNode }) {
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} style={{ padding: 20, display: "grid", gap: 14 }}>
+            <form
+              onSubmit={handleSubmit}
+              onInvalid={triggerShake}
+              style={{ padding: 20, display: "grid", gap: 14 }}
+            >
               {active.opts.message && (
-                <p style={{ margin: 0, fontSize: 14, color: "#374151", lineHeight: 1.5 }}>
+                <p className="stagger-sub" style={{ margin: 0, fontSize: 14, color: "#374151", lineHeight: 1.5 }}>
                   {active.opts.message}
                 </p>
               )}
 
-              {active.kind === "prompt" &&
-                active.opts.fields.map((f, idx) => (
-                  <label key={f.name} style={{ display: "grid", gap: 6, fontSize: 13, fontWeight: 600, color: "#1F2937" }}>
-                    {f.label}
-                    {f.type === "textarea" ? (
-                      <textarea
-                        rows={3}
-                        autoFocus={idx === 0}
-                        placeholder={f.placeholder}
-                        required={f.required}
-                        minLength={f.minLength}
-                        value={values[f.name] ?? ""}
-                        onChange={(e) => setValues((p) => ({ ...p, [f.name]: e.target.value }))}
-                      />
-                    ) : (
-                      <input
-                        type={f.type ?? "text"}
-                        autoFocus={idx === 0}
-                        placeholder={f.placeholder}
-                        required={f.required}
-                        minLength={f.minLength}
-                        value={values[f.name] ?? ""}
-                        onChange={(e) => setValues((p) => ({ ...p, [f.name]: e.target.value }))}
-                      />
-                    )}
-                  </label>
-                ))}
+              {active.kind === "prompt" && (
+                <div className="stagger-body" style={{ display: "grid", gap: 12 }}>
+                  {active.opts.fields.map((f, idx) => (
+                    <label key={f.name} style={{ display: "grid", gap: 6, fontSize: 13, fontWeight: 600, color: "#1F2937" }}>
+                      {f.label}
+                      {f.type === "textarea" ? (
+                        <textarea
+                          rows={3}
+                          autoFocus={idx === 0}
+                          placeholder={f.placeholder}
+                          required={f.required}
+                          minLength={f.minLength}
+                          value={values[f.name] ?? ""}
+                          onChange={(e) => setValues((p) => ({ ...p, [f.name]: e.target.value }))}
+                        />
+                      ) : (
+                        <input
+                          type={f.type ?? "text"}
+                          autoFocus={idx === 0}
+                          placeholder={f.placeholder}
+                          required={f.required}
+                          minLength={f.minLength}
+                          value={values[f.name] ?? ""}
+                          onChange={(e) => setValues((p) => ({ ...p, [f.name]: e.target.value }))}
+                        />
+                      )}
+                    </label>
+                  ))}
+                </div>
+              )}
 
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 6 }}>
+              <div className="stagger-actions" style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 4 }}>
                 <button
                   type="button"
                   onClick={() => closeWith(active.kind === "confirm" ? false : null)}

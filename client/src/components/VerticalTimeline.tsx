@@ -34,10 +34,16 @@ export default function VerticalTimeline({ steps }: { steps: TimelineStep[] }) {
       {steps.map((s, idx) => {
         const badge = getStepIcon(s.decision, s.level);
         const isLast = idx === steps.length - 1;
+        const delay = `${idx * 55}ms`;
         return (
-          <div key={s.id} style={{ display: "flex", gap: 12 }}>
+          <div
+            key={s.id}
+            className="tl-item"
+            style={{ display: "flex", gap: 12, animationDelay: delay }}
+          >
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
               <span
+                className="tl-icon"
                 style={{
                   width: 28,
                   height: 28,
@@ -47,18 +53,31 @@ export default function VerticalTimeline({ steps }: { steps: TimelineStep[] }) {
                   display: "grid",
                   placeItems: "center",
                   flexShrink: 0,
+                  animationDelay: delay,
                 }}
               >
                 {badge.icon}
               </span>
-              {!isLast && <span style={{ width: 2, flex: 1, minHeight: 18, background: "#cbd5e1", margin: "3px 0" }} />}
+              {!isLast && (
+                <span
+                  className="tl-line"
+                  style={{
+                    width: 2,
+                    flex: 1,
+                    minHeight: 18,
+                    background: "#cbd5e1",
+                    margin: "3px 0",
+                    animationDelay: delay,
+                  }}
+                />
+              )}
             </div>
 
             <div style={{ paddingBottom: isLast ? 0 : 14, flex: 1 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 <strong style={{ fontSize: 13 }}>{s.level}</strong>
                 <code>{s.decision}</code>
-                <span style={{ fontSize: 12, color: "#64748b" }}>
+                <span style={{ fontSize: 12, color: "#64748b", fontFamily: "var(--font-mono)" }}>
                   {new Date(s.createdAt).toLocaleString()}
                 </span>
               </div>

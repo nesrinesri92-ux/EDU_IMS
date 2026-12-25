@@ -3,9 +3,13 @@ import { Truck, Plus, CheckCircle2, Send } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
+import { useModal } from "../context/ModalContext";
 import StatusBadge from "../components/StatusBadge";
+import PoStepper from "../components/PoStepper";
+import AppModal from "../components/AppModal";
+import ShimmerLoader from "../components/ShimmerLoader";
 import type { ItemRecord } from "../types";
-import { Fragment,   } from "react";
+
 interface Supplier {
   id: string;
   name: string;
@@ -23,16 +27,13 @@ interface ShortageLine {
   itemId: string;
   shortageRemaining: number;
   estimatedUnitCost: number;
-  
   item: { id: string; sku: string; name: string; type: "CONSUMABLE" | "ASSET"; unit: string };
   request: {
-     
     id: string;
     requestNumber: string;
+    status: string;
     college: { code: string };
     department: { name: string };
-    status: string;
-
   };
 }
 
@@ -52,15 +53,16 @@ interface PurchaseOrder {
   status: string;
   totalCost: number;
   notes: string | null;
+  financeTransferRef: string | null;
   adminPaymentRequestedAt?: string | null;
   adminPaymentApprovedAt?: string | null;
   supplierPaidAt?: string | null;
   procurementVerifiedReceiptAt?: string | null;
-  financeTransferRef: string | null;
+  deliveryVehicleType?: string | null;
+  deliveryVehiclePlate: string | null;
   deliveryDriverName: string | null;
   deliveryDriverPhone: string | null;
-  deliveryVehiclePlate: string | null;
-  supplierDispatchNote: string | null;
+  deliveryExtraInfo?: string | null;
   supplierRejectionReason: string | null;
   createdAt: string;
   supplier: { id: string; name: string; phone: string | null; cityRegion: string | null };
@@ -86,20 +88,21 @@ interface OrderMessage {
 }
 
 export default function ProcurementPage() {
-  
   const { user } = useAuth();
   const toast = useToast();
-  const isStorekeeperOnly = user?.role === "STORE_KEEPER";
+  const modal = useModal();
+
   const canProcure = user?.role === "PROCUREMENT";
   const canReceive = user?.role === "STORE_KEEPER";
-   const isAdminApprover = user?.role === "ADMIN";
- // const canProcure = user?.role === "ADMIN" || user?.role === "PROCUREMENT";
- // const canReceive = user?.role === "ADMIN" || user?.role === "STORE_KEEPER";
+  const isAdminApprover = user?.role === "ADMIN";
+  const isStoreOnly = user?.role === "STORE_KEEPER";
 
+  const [loading, setLoading] = useState(true);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [shortages, setShortages] = useState<ShortageLine[]>([]);
   const [orders, setOrders] = useState<PurchaseOrder[]>([]);
   const [items, setItems] = useState<ItemRecord[]>([]);
+  const [updatedPoId, setUpdatedPoId] = useState<string | null>(null);
 
   const [supName, setSupName] = useState("");
   const [supContact, setSupContact] = useState("");
@@ -125,59 +128,40 @@ export default function ProcurementPage() {
   const [messages, setMessages] = useState<OrderMessage[]>([]);
   const [newMsg, setNewMsg] = useState("");
 
+  const flashPo = (id: string) => {
+    setUpdatedPoId(id);
+    window.setTimeout(() => setUpdatedPoId(null), 650);
+  };
+
   const loadAll = async () => {
     try {
-      const oRes = await apiFetch<{ orders: PurchaseOrder[] }>("/api/procurement/orders");
+      const [oRes, iRes, sRes, shRes] = await Promise.all([
+        apiFetch<{ orders: PurchaseOrder[] }>("/api/procurement/orders"),
+        apiFetch<{ items: ItemRecord[] }>("/api/items"),
+        isStoreOnly ? Promise.resolve({ suppliers: [] }) : apiFetch<{ suppliers: Supplier[] }>("/api/suppliers"),
+        isStoreOnly ? Promise.resolve({ shortages: [] }) : apiFetch<{ shortages: ShortageLine[] }>("/api/procurement/shortages"),
+      ]);
       setOrders(oRes.orders);
+      setItems(iRes.items);
+      setSuppliers(sRes.suppliers);
+      setShortages(shRes.shortages);
 
-      if (!isStorekeeperOnly) {
-        const [sRes, shRes, iRes] = await Promise.all([
-          apiFetch<{ suppliers: Supplier[] }>("/api/suppliers"),
-          apiFetch<{ shortages: ShortageLine[] }>("/api/procurement/shortages"),
-          apiFetch<{ items: ItemRecord[] }>("/api/items"),
-        ]);
-        setSuppliers(sRes.suppliers);
-        setShortages(shRes.shortages);
-        setItems(iRes.items);
-
-        if (!poSupplierId && sRes.suppliers[0]) setPoSupplierId(sRes.suppliers[0].id);
-        if (!manualItemId && iRes.items[0]) {
-          setManualItemId(iRes.items[0].id);
-          setManualCost(String(iRes.items[0].estimatedUnitCost));
-        }
+      if (!poSupplierId && sRes.suppliers[0]) setPoSupplierId(sRes.suppliers[0].id);
+      if (!manualItemId && iRes.items[0]) {
+        setManualItemId(iRes.items[0].id);
+        setManualCost(String(iRes.items[0].estimatedUnitCost));
       }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to load data");
+      toast.error(error instanceof Error ? error.message : "Failed to load procurement data");
+    } finally {
+      setLoading(false);
     }
   };
 
   useEffect(() => {
     loadAll();
   }, []);
-const askAdminPaymentApproval = async (poId: string) => {
-  try {
-    await apiFetch(`/api/procurement/orders/${poId}/ask-admin-payment`, { method: "POST" });
-    toast.success("Asked Admin Approval to pay supplier.");
-    await loadAll();
-  } catch (error) {
-    toast.error(error instanceof Error ? error.message : "Failed");
-  }
-};
 
-const adminApprovePayment = async (poId: string, approve: boolean) => {
-  const reason = approve ? undefined : window.prompt("Rejection reason:") ?? undefined;
-  if (!approve && !reason) return;
-  try {
-    await apiFetch(`/api/procurement/orders/${poId}/admin-approve-payment`, {
-      method: "POST",
-      body: JSON.stringify({ approve, reason }),
-    });
-    toast.success(approve ? "Approved Procurement to pay supplier!" : "Payment approval rejected.");
-    await loadAll();
-  } catch (error) {
-    toast.error(error instanceof Error ? error.message : "Failed");
-  }
-};
   const addSupplier = async (e: FormEvent) => {
     e.preventDefault();
     try {
@@ -239,7 +223,6 @@ const adminApprovePayment = async (poId: string, approve: boolean) => {
           supplierId: poSupplierId,
           notes: poNotes || undefined,
           submitForFinance: true,
-          askSupplierFirst: false,
           lines: draftLines.map((d) => ({
             itemId: d.itemId,
             requestLineId: d.requestLineId,
@@ -250,17 +233,54 @@ const adminApprovePayment = async (poId: string, approve: boolean) => {
       });
       setDraftLines([]);
       setPoNotes("");
-      toast.success("Purchase Order submitted to Finance!");
+      toast.success("Purchase Order sent to Supplier Check.");
       await loadAll();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to create PO");
     }
   };
 
+  const askAdminPaymentApproval = async (poId: string) => {
+    try {
+      await apiFetch(`/api/procurement/orders/${poId}/ask-admin-payment`, { method: "POST" });
+      toast.success("Asked Admin Approval to pay supplier.");
+      flashPo(poId);
+      await loadAll();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed");
+    }
+  };
+
+  const adminApprovePayment = async (poId: string, approve: boolean) => {
+    let reason: string | undefined;
+    if (!approve) {
+      const res = await modal.prompt({
+        title: "Reject Supplier Payment Request",
+        tone: "danger",
+        confirmLabel: "Reject",
+        fields: [{ name: "reason", label: "Rejection Reason", type: "textarea", required: true }],
+      });
+      if (!res) return;
+      reason = res.reason;
+    }
+    try {
+      await apiFetch(`/api/procurement/orders/${poId}/admin-approve-payment`, {
+        method: "POST",
+        body: JSON.stringify({ approve, reason }),
+      });
+      toast.success(approve ? "Approved Procurement to pay supplier!" : "Payment approval rejected.");
+      flashPo(poId);
+      await loadAll();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed");
+    }
+  };
+
   const placeOrderWithSupplier = async (poId: string) => {
     try {
       await apiFetch(`/api/procurement/orders/${poId}/mark-ordered`, { method: "POST" });
-      toast.success("Order placed with supplier!");
+      toast.success("Payment released & Order sent to supplier!");
+      flashPo(poId);
       await loadAll();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to place order");
@@ -268,10 +288,6 @@ const adminApprovePayment = async (poId: string, approve: boolean) => {
   };
 
   const openMessages = async (po: PurchaseOrder) => {
-    if (openMsgPo?.id === po.id) {
-      setOpenMsgPo(null);
-      return;
-    }
     setOpenMsgPo(po);
     try {
       const res = await apiFetch<{ messages: OrderMessage[] }>(`/api/suppliers/orders/${po.id}/messages`);
@@ -310,17 +326,14 @@ const adminApprovePayment = async (poId: string, approve: boolean) => {
       goods[l.id] = rem;
       dmgs[l.id] = 0;
       if (l.item.type === "ASSET" && rem > 0) {
-        assetsMap[l.id] = Array.from({ length: rem }, () => ({
-          assetTag: "",
-          serialNumber: "",
-        }));
+        assetsMap[l.id] = Array.from({ length: rem }, () => ({ assetTag: "", serialNumber: "" }));
       }
     }
     setRecvGoodByLine(goods);
     setRecvDmgByLine(dmgs);
     setRecvAssetsByLine(assetsMap);
   };
-<tbody></tbody> 
+
   const updateGoodQty = (line: PoLine, qty: number) => {
     const safeQty = Math.max(0, qty);
     setRecvGoodByLine((prev) => ({ ...prev, [line.id]: safeQty }));
@@ -349,8 +362,9 @@ const adminApprovePayment = async (poId: string, approve: boolean) => {
         body: JSON.stringify({ notes: recvNotes || undefined, lines: payloadLines }),
       });
 
+      flashPo(receivingPo.id);
       setReceivingPo(null);
-      toast.success("Goods recorded into Central Store inventory!");
+      toast.success("Goods received into Central Store!");
       await loadAll();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Receiving failed");
@@ -358,7 +372,13 @@ const adminApprovePayment = async (poId: string, approve: boolean) => {
   };
 
   const cancelPo = async (poId: string) => {
-    if (!window.confirm("Cancel this Purchase Order and refund / release items?")) return;
+    const ok = await modal.confirm({
+      title: "Cancel Purchase Order?",
+      message: "Cancel this PO and refund / release shortages back to queue?",
+      confirmLabel: "Cancel PO",
+      tone: "danger",
+    });
+    if (!ok) return;
     try {
       await apiFetch(`/api/procurement/orders/${poId}/cancel`, { method: "POST" });
       toast.success("Purchase order cancelled.");
@@ -367,18 +387,20 @@ const adminApprovePayment = async (poId: string, approve: boolean) => {
       toast.error(error instanceof Error ? error.message : "Cancel failed");
     }
   };
- 
+
+  if (loading) return <ShimmerLoader rows={4} />;
+
   return (
     <div>
       <h2 style={{ marginTop: 0 }}>
-        {isStorekeeperOnly ? "Incoming Deliveries (Inventory Receiving Only)" : "Procurement, Suppliers & Goods Receiving"}
+        {isStoreOnly ? "Incoming Physical Deliveries" : isAdminApprover ? "Purchase Approvals" : "Procurement, Suppliers & Goods Receiving"}
       </h2>
- 
-      {!isStorekeeperOnly && (
+
+      {!isStoreOnly && !isAdminApprover && (
         <section style={{ marginBottom: 26 }}>
-          <h3>1. Approved Shortages Waiting for Procurement ({shortages.length})</h3>
+          <h3>1. Shortages & Admin Purchase Gate ({shortages.length})</h3>
           {shortages.length === 0 ? (
-            <p style={{ color: "#64748b", fontSize: 14 }}>No un-ordered request shortages right now.</p>
+            <p style={{ color: "#6B7280", fontSize: 14 }}>No un-ordered request shortages right now.</p>
           ) : (
             <table>
               <thead>
@@ -387,27 +409,41 @@ const adminApprovePayment = async (poId: string, approve: boolean) => {
                   <th>College / Dept</th>
                   <th>Item</th>
                   <th>Qty Needed</th>
+                  <th>Status</th>
                   {canProcure && <th>Action</th>}
                 </tr>
               </thead>
               <tbody>
                 {shortages.map((s) => (
                   <tr key={s.id}>
-                    <td style={{ fontWeight: 700 }}>{s.request.requestNumber}</td>
+                    <td><code className="mono-id">{s.request.requestNumber}</code></td>
                     <td>{s.request.college.code} / {s.request.department.name}</td>
                     <td>{s.item.name} ({s.item.type})</td>
-                    <td style={{ fontWeight: 700, color: "#b91c1c" }}>{s.shortageRemaining} {s.item.unit}</td>
+                    <td style={{ fontWeight: 700, color: "#E74C3C" }}>{s.shortageRemaining} {s.item.unit}</td>
+                    <td><StatusBadge status={s.request.status} /></td>
                     {canProcure && (
                       <td>
-                        Ask Admin Approval
+                        {["AWAITING_PROCUREMENT", "PARTIALLY_ISSUED"].includes(s.request.status) && (
+                          <button
+                            onClick={async () => {
+                              try {
+                                await apiFetch(`/api/requests/${s.request.id}/ask-admin-purchase`, { method: "POST", body: JSON.stringify({}) });
+                                toast.success(`Sent ${s.request.requestNumber} to Admin.`);
+                                await loadAll();
+                              } catch (err) {
+                                toast.error(err instanceof Error ? err.message : "Failed");
+                              }
+                            }}
+                            style={{ whiteSpace: "nowrap", background: "#E67E22", color: "#fff", border: "none" }}
+                          >
+                            Ask Admin Approval
+                          </button>
+                        )}
                         {s.request.status === "PENDING_ADMIN_PURCHASE" && (
-                          <span style={{ fontSize: 12, color: "#92400e", fontWeight: 600 }}>Waiting Admin Approval</span>
+                          <span style={{ fontSize: 12, color: "#92400E", fontWeight: 600 }}>Waiting Admin Approval</span>
                         )}
                         {s.request.status === "ADMIN_APPROVED_FOR_PO" && (
-                          <button
-                            onClick={() => addShortageToPo(s)}
-                            style={{ whiteSpace: "nowrap", background: "#15803d", color: "#fff", border: "none" }}
-                          >
+                          <button onClick={() => addShortageToPo(s)} style={{ whiteSpace: "nowrap", background: "#1E8449", color: "#fff", border: "none" }}>
                             + Add to PO
                           </button>
                         )}
@@ -418,11 +454,12 @@ const adminApprovePayment = async (poId: string, approve: boolean) => {
               </tbody>
             </table>
           )}
-        </section>                 
+        </section>
       )}
-       {canProcure && (
-        <section style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: 16, marginBottom: 26 }}>
-          <h3 style={{ marginTop: 0 }}>2. Create Purchase Order (Sent to Finance)</h3>
+
+      {canProcure && (
+        <section style={{ background: "#F9FAFB", border: "1px solid #E5E7EB", borderRadius: 10, padding: 16, marginBottom: 26 }}>
+          <h3 style={{ marginTop: 0 }}>2. Create Purchase Order</h3>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
             <select
               value={manualItemId}
@@ -434,9 +471,9 @@ const adminApprovePayment = async (poId: string, approve: boolean) => {
             >
               {items.map((i) => <option key={i.id} value={i.id}>{i.name} (Stock: {i.currentStock})</option>)}
             </select>
-            <input type="number" min={1} value={manualQty} onChange={(e) => setManualQty(e.target.value)} style={{ width: 80 }} placeholder="Qty" />
-            <input type="number" min={0} step="0.01" value={manualCost} onChange={(e) => setManualCost(e.target.value)} style={{ width: 110 }} placeholder="Unit Cost" />
-            <button type="button" onClick={addManualLineToPo}>+ Add General Restock Line</button>
+            <input type="number" min={1} value={manualQty} onChange={(e) => setManualQty(e.target.value)} style={{ width: 80 }} />
+            <input type="number" min={0} step="0.01" value={manualCost} onChange={(e) => setManualCost(e.target.value)} style={{ width: 110 }} />
+            <button type="button" onClick={addManualLineToPo}>+ Add Restock Line</button>
           </div>
 
           {draftLines.length > 0 && (
@@ -456,8 +493,8 @@ const adminApprovePayment = async (poId: string, approve: boolean) => {
                   {suppliers.map((sup) => <option key={sup.id} value={sup.id}>{sup.name} ({sup.cityRegion || "External"})</option>)}
                 </select>
                 <input placeholder="PO Notes (optional)" value={poNotes} onChange={(e) => setPoNotes(e.target.value)} style={{ flex: 1 }} />
-                <button type="submit" style={{ background: "#1d4ed8", color: "#fff", border: "none" }}>
-                  Submit PO to Finance
+                <button type="submit" style={{ background: "#1A73E8", color: "#fff", border: "none" }}>
+                  Submit PO to Supplier
                 </button>
               </div>
             </form>
@@ -466,152 +503,199 @@ const adminApprovePayment = async (poId: string, approve: boolean) => {
       )}
 
       <section style={{ marginBottom: 26 }}>
-        <h3>{isStorekeeperOnly ? "Incoming Supplier Deliveries" : "3. Purchase Orders, Finance Clearance & Deliveries"}</h3>
+        <h3>{isStoreOnly ? "Physical Deliveries to Receive" : "Purchase Orders & Approvals"}</h3>
         <table>
           <thead>
             <tr>
               <th>PO #</th>
               <th>Supplier</th>
-              <th>Physical Items & Delivery Info</th>
-              {!isStorekeeperOnly && <th>Total Cost</th>}
+              <th>Items & Delivery Info</th>
+              {!isStoreOnly && <th>Total Cost</th>}
               <th>Status</th>
               <th>Actions</th>
             </tr>
           </thead>
           <tbody>
             {orders.map((po) => (
-              <tr key={po.id}>
-                <Fragment key={po.id}></Fragment>
-                <td style={{ fontWeight: 700 }}>{po.poNumber}</td>
-                <td>{po.supplier.name}</td>
+              <tr key={po.id} className={updatedPoId === po.id ? "row-updated" : undefined}>
+                <td><code className="mono-id">{po.poNumber}</code></td>
+                <td>
+                  <div>{po.supplier.name}</div>
+                  {po.supplier.cityRegion && <div style={{ fontSize: 12, color: "#6B7280" }}>{po.supplier.cityRegion}</div>}
+                </td>
                 <td>
                   {po.lines.map((l) => (
                     <div key={l.id}>
                       {l.item.name}: {l.quantityReceived}/{l.quantityOrdered} {l.item.unit}
-                      
-                    </div> 
+                      {l.requestLine && <span style={{ color: "#6B7280" }}> ({l.requestLine.request.requestNumber})</span>}
+                    </div>
                   ))}
-                  {canProcure && po.receipts.length > 0 && !po.procurementVerifiedReceiptAt && (
-  <button
-    onClick={async () => {
-      await apiFetch(`/api/procurement/orders/${po.id}/verify-store-receipt`, { method: "POST" });
-      toast.success(`Verified Storekeeper received ${po.poNumber}!`);
-      await loadAll();
-    }}
-    style={{ whiteSpace: "nowrap", background: "#15803d", color: "#fff", border: "none" }}
-  >
-    ✓ Confirm Storekeeper Received
-  </button>
-)}
-                  {!isStorekeeperOnly && po.financeTransferRef && (
-                    <div style={{ fontSize: 12, color: "#15803d", marginTop: 4 }}>
+                  {!isStoreOnly && po.financeTransferRef && (
+                    <div style={{ fontSize: 12, color: "#1E8449", marginTop: 4 }}>
                       ✓ Finance Ref: <code>{po.financeTransferRef}</code>
                     </div>
                   )}
                   {po.deliveryDriverName && (
-                    <div style={{ fontSize: 12, color: "#0f766e", marginTop: 3 }}>
-                      Truck/Car: <code>{po.deliveryVehiclePlate}</code> • Driver: {po.deliveryDriverName} ({po.deliveryDriverPhone})
-                      {po.supplierDispatchNote && ` — ${po.supplierDispatchNote}`}
+                    <div style={{ fontSize: 12, color: "#0F766E", marginTop: 2 }}>
+                      Car: {po.deliveryVehicleType || "Vehicle"} ({po.deliveryVehiclePlate}) • Driver: {po.deliveryDriverName}
                     </div>
                   )}
-                  {!isStorekeeperOnly && po.supplierRejectionReason && (
-                    <div style={{ fontSize: 12, color: "#b91c1c", marginTop: 2 }}>
-                      Rejected: {po.supplierRejectionReason}
+                  {!isStoreOnly && po.procurementVerifiedReceiptAt && (
+                    <div style={{ fontSize: 12, color: "#1E8449", marginTop: 2 }}>
+                      ✓ Storekeeper receipt verified
                     </div>
                   )}
                 </td>
-                {!isStorekeeperOnly && <td>{po.totalCost.toLocaleString()} ETB</td>}
+                {!isStoreOnly && <td className="tabular-num" style={{ whiteSpace: "nowrap" }}>{po.totalCost.toLocaleString()} ETB</td>}
                 <td><StatusBadge status={po.status} /></td>
-                <td style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                 {po.status === "FUNDS_TRANSFERRED" && (
-  <>
-    {canProcure && !po.adminPaymentRequestedAt && !po.adminPaymentApprovedAt && (
-      <button onClick={() => askAdminPaymentApproval(po.id)} style={{ whiteSpace: "nowrap", background: "#d97706", color: "#fff", border: "none" }}>
-        Ask Admin Approval to Pay
-      </button>
-    )}
-    {po.adminPaymentRequestedAt && !po.adminPaymentApprovedAt && (
-      isAdminApprover ? (
-        <>
-          <button onClick={() => adminApprovePayment(po.id, true)} style={{ whiteSpace: "nowrap", background: "#15803d", color: "#fff", border: "none" }}>
-            ✓ Approve Pay Supplier
-          </button>
-          <button onClick={() => adminApprovePayment(po.id, false)} style={{ whiteSpace: "nowrap", background: "#b91c1c", color: "#fff", border: "none" }}>
-            ✕ Reject
-          </button>
-        </>
-      ) : (
-        <span style={{ fontSize: 12, color: "#92400e", fontWeight: 600 }}>Waiting Admin Approval</span>
-      )
-    )} 
-    {canProcure && po.adminPaymentApprovedAt && (
-      <button onClick={() => placeOrderWithSupplier(po.id)} style={{ whiteSpace: "nowrap", background: "#1d4ed8", color: "#fff", border: "none" }}>
-        Pay & Send Order to Supplier
-      </button>
-    )}
-  </>
-)}
-                 {canReceive && ["SUPPLIER_DELIVERED", "ORDERED", "PARTIALLY_RECEIVED",  ].includes(po.status) && (
-  <button
-    onClick={() => (receivingPo?.id === po.id ? setReceivingPo(null) : openReceiveModal(po))}
-    style={{ whiteSpace: "nowrap", background: "#0f766e", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 4 }}
-  >
-    <Truck size={14} /> {receivingPo?.id === po.id ? "Close Receive ▲" : "Receive Goods ▾"}
-  </button>
-)}  
-                  {!isStorekeeperOnly && (
-                    <button onClick={() => openMessages(po)}>
-                      Messages ({po._count?.messages ?? 0})
-                    </button>
-                  )}
-                  {canProcure && ["DRAFT", "PENDING_FINANCE", "FUNDS_TRANSFERRED", "ORDERED", "PAYMENT_UNVERIFIED"].includes(po.status) && (
-                    <button onClick={() => cancelPo(po.id)}>Cancel</button>
-                  )}
+                <td>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    {po.status === "FUNDS_TRANSFERRED" && (
+                      <>
+                        {canProcure && !po.adminPaymentRequestedAt && !po.adminPaymentApprovedAt && (
+                          <button onClick={() => askAdminPaymentApproval(po.id)} style={{ whiteSpace: "nowrap", background: "#E67E22", color: "#fff", border: "none" }}>
+                            Ask Admin Approval to Pay
+                          </button>
+                        )}
+                        {po.adminPaymentRequestedAt && !po.adminPaymentApprovedAt && (
+                          isAdminApprover ? (
+                            <>
+                              <button onClick={() => adminApprovePayment(po.id, true)} style={{ whiteSpace: "nowrap", background: "#1E8449", color: "#fff", border: "none" }}>
+                                ✓ Approve Pay Supplier
+                              </button>
+                              <button onClick={() => adminApprovePayment(po.id, false)} style={{ whiteSpace: "nowrap", background: "#E74C3C", color: "#fff", border: "none" }}>
+                                ✕ Reject
+                              </button>
+                            </>
+                          ) : (
+                            <span style={{ fontSize: 12, color: "#713F12", fontWeight: 600 }}>Waiting Admin Approval</span>
+                          )
+                        )}
+                        {canProcure && po.adminPaymentApprovedAt && (
+                          <button onClick={() => placeOrderWithSupplier(po.id)} style={{ whiteSpace: "nowrap", background: "#1A73E8", color: "#fff", border: "none" }}>
+                            Pay & Send Order
+                          </button>
+                        )}
+                      </>
+                    )}
+
+                    {canReceive && ["SUPPLIER_DELIVERED", "ORDERED", "PARTIALLY_RECEIVED"].includes(po.status) && (
+                      <button onClick={() => openReceiveModal(po)} style={{ whiteSpace: "nowrap", background: "#1ABC9C", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                        <Truck size={14} /> Receive Goods
+                      </button>
+                    )}
+
+                    {canProcure && po.receipts.length > 0 && !po.procurementVerifiedReceiptAt && (
+                      <button
+                        onClick={async () => {
+                          try {
+                            await apiFetch(`/api/procurement/orders/${po.id}/verify-store-receipt`, { method: "POST" });
+                            toast.success(`Verified Storekeeper received ${po.poNumber}!`);
+                            flashPo(po.id);
+                            await loadAll();
+                          } catch (err) {
+                            toast.error(err instanceof Error ? err.message : "Failed");
+                          }
+                        }}
+                        style={{ whiteSpace: "nowrap", background: "#1E8449", color: "#fff", border: "none" }}
+                      >
+                        ✓ Confirm Storekeeper Received
+                      </button>
+                    )}
+
+                    {!isStoreOnly && (
+                      <button onClick={() => openMessages(po)} style={{ whiteSpace: "nowrap" }}>
+                        Messages ({po._count?.messages ?? 0})
+                      </button>
+                    )}
+
+                    {canProcure && ["DRAFT", "PENDING_SUPPLIER_CHECK", "PENDING_FINANCE", "FUNDS_TRANSFERRED", "ORDERED"].includes(po.status) && (
+                      <button onClick={() => cancelPo(po.id)} style={{ whiteSpace: "nowrap" }}>Cancel</button>
+                    )}
+                  </div>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       </section>
- 
-      {!isStorekeeperOnly && openMsgPo && (
-        <div style={{ border: "2px solid #2563eb", borderRadius: 10, padding: 16, background: "#f8fafc", marginBottom: 24 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-            <strong>Order Messages — {openMsgPo.poNumber} ({openMsgPo.supplier.name})</strong>
-            <button onClick={() => setOpenMsgPo(null)}>Close</button>
-          </div>
-          <div style={{ display: "grid", gap: 6, maxHeight: 220, overflowY: "auto", marginBottom: 10 }}>
+
+      {!isStoreOnly && !isAdminApprover && (
+        <section>
+          <h3>4. External Suppliers Directory</h3>
+          {canProcure && (
+            <form onSubmit={addSupplier} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+              <input placeholder="Supplier Name" value={supName} onChange={(e) => setSupName(e.target.value)} required />
+              <input placeholder="Contact Person" value={supContact} onChange={(e) => setSupContact(e.target.value)} />
+              <input placeholder="Phone" value={supPhone} onChange={(e) => setSupPhone(e.target.value)} />
+              <input placeholder="External City / Location" value={supCity} onChange={(e) => setSupCity(e.target.value)} />
+              <button type="submit" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                <Plus size={14} /> Add Supplier
+              </button>
+            </form>
+          )}
+          <table>
+            <thead>
+              <tr><th>Supplier</th><th>External Location</th><th>Contact</th><th>Phone</th><th>POs</th></tr>
+            </thead>
+            <tbody>
+              {suppliers.map((s) => (
+                <tr key={s.id}>
+                  <td style={{ fontWeight: 600 }}>{s.name}</td>
+                  <td>{s.cityRegion ?? "External"}</td>
+                  <td>{s.contactPerson ?? "-"}</td>
+                  <td>{s.phone ?? "-"}</td>
+                  <td>{s._count?.purchaseOrders ?? 0}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+
+      {/* Order Messages Popup Modal */}
+      {openMsgPo && !isStoreOnly && (
+        <AppModal
+          title={`Order Messages — ${openMsgPo.poNumber}`}
+          subtitle={openMsgPo.supplier.name}
+          accent="#1A73E8"
+          onClose={() => setOpenMsgPo(null)}
+        >
+          <PoStepper status={openMsgPo.status} />
+          <div style={{ display: "grid", gap: 6, maxHeight: 260, overflowY: "auto", margin: "12px 0" }}>
             {messages.length === 0 ? (
-              <div style={{ fontSize: 13, color: "#64748b" }}>No messages yet.</div>
+              <div style={{ fontSize: 13, color: "#6B7280" }}>No messages yet.</div>
             ) : (
               messages.map((m) => (
-                <div key={m.id} style={{ fontSize: 13, padding: "7px 10px", borderRadius: 6, background: m.sender.role === "SUPPLIER" ? "#fef3c7" : "#ffffff", border: "1px solid #e2e8f0" }}>
+                <div key={m.id} style={{ fontSize: 13, padding: "8px 10px", borderRadius: 8, background: m.sender.role === "SUPPLIER" ? "#FEF9C3" : "#F9FAFB", border: "1px solid #E5E7EB" }}>
                   <strong>{m.sender.fullName}</strong> <code>{m.sender.role}</code>: {m.message}
                 </div>
               ))
             )}
           </div>
           <form onSubmit={sendMessage} style={{ display: "flex", gap: 8 }}>
-            <input placeholder="Send message to supplier..." value={newMsg} onChange={(e) => setNewMsg(e.target.value)} style={{ flex: 1 }} />
-            <button type="submit" style={{ background: "#1d4ed8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 5 }}>
+            <input placeholder="Write message..." value={newMsg} onChange={(e) => setNewMsg(e.target.value)} style={{ flex: 1 }} />
+            <button type="submit" style={{ background: "#1A73E8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 5 }}>
               <Send size={14} /> Send
             </button>
           </form>
-        </div>
+        </AppModal>
       )}
 
+      {/* Goods Receiving Popup Modal */}
       {receivingPo && (
-        <form onSubmit={submitGoodsReceipt} style={{ border: "2px solid #0f766e", borderRadius: 10, padding: 18, background: "#f0fdfa", marginBottom: 26 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-            <h3 style={{ margin: 0 }}>Receive Delivery for {receivingPo.poNumber}</h3>
-            <button type="button" onClick={() => setReceivingPo(null)}>Close</button>
-          </div>
-          <div style={{ display: "grid", gap: 14 }}>
+        <AppModal
+          title={`Receive Delivery — ${receivingPo.poNumber}`}
+          subtitle={receivingPo.supplier.name}
+          accent="#1ABC9C"
+          onClose={() => setReceivingPo(null)}
+        >
+          <form onSubmit={submitGoodsReceipt} style={{ display: "grid", gap: 14 }}>
             {receivingPo.lines.map((l) => {
               const rem = l.quantityOrdered - l.quantityReceived;
               if (rem <= 0) return null;
               return (
-                <div key={l.id} style={{ background: "#fff", padding: 12, borderRadius: 8, border: "1px solid #cbd5e1" }}>
+                <div key={l.id} style={{ background: "#F9FAFB", padding: 12, borderRadius: 8, border: "1px solid #E5E7EB" }}>
                   <div style={{ fontWeight: 600, marginBottom: 8 }}>
                     {l.item.name} ({l.item.type}) — Remaining: {rem} {l.item.unit}
                   </div>
@@ -623,6 +707,7 @@ const adminApprovePayment = async (poId: string, approve: boolean) => {
                       Damaged: <input type="number" min={0} max={rem} value={recvDmgByLine[l.id] ?? 0} onChange={(e) => setRecvDmgByLine((p) => ({ ...p, [l.id]: Number(e.target.value) }))} style={{ width: 70 }} />
                     </label>
                   </div>
+
                   {l.item.type === "ASSET" && (recvGoodByLine[l.id] ?? 0) > 0 && (
                     <div style={{ marginTop: 10, display: "grid", gap: 6 }}>
                       {(recvAssetsByLine[l.id] ?? []).map((a, idx) => (
@@ -641,7 +726,7 @@ const adminApprovePayment = async (poId: string, approve: boolean) => {
                             required
                           />
                           <input
-                            placeholder={`Serial Number #${idx + 1}`}
+                            placeholder={`Serial #${idx + 1}`}
                             value={a.serialNumber}
                             onChange={(e) => {
                               const val = e.target.value;
@@ -660,53 +745,15 @@ const adminApprovePayment = async (poId: string, approve: boolean) => {
                 </div>
               );
             })}
-          </div>
-          <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
-            <input placeholder="Delivery note / waybill # (optional)" value={recvNotes} onChange={(e) => setRecvNotes(e.target.value)} style={{ flex: 1 }} />
-            <button type="submit" style={{ background: "#0f766e", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <CheckCircle2 size={16} /> Confirm Goods Receipt
-            </button>
-          </div>
-        </form>
-      )}
 
-      {!isStorekeeperOnly && (
-        <section>
-          <h3>4. External Suppliers Directory</h3>
-          {canProcure && (
-            <form onSubmit={addSupplier} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
-              <input placeholder="Supplier Name" value={supName} onChange={(e) => setSupName(e.target.value)} required />
-              <input placeholder="Contact Person" value={supContact} onChange={(e) => setSupContact(e.target.value)} />
-              <input placeholder="Phone" value={supPhone} onChange={(e) => setSupPhone(e.target.value)} />
-              <input placeholder="External City / Location" value={supCity} onChange={(e) => setSupCity(e.target.value)} />
-              <button type="submit" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                <Plus size={14} /> Add Supplier
+            <div style={{ display: "flex", gap: 8 }}>
+              <input placeholder="Delivery note / GRN remarks (optional)" value={recvNotes} onChange={(e) => setRecvNotes(e.target.value)} style={{ flex: 1 }} />
+              <button type="submit" style={{ background: "#1E8449", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <CheckCircle2 size={16} /> Confirm Goods Receipt
               </button>
-            </form>
-          )}
-          <table>
-            <thead>
-              <tr>
-                <th>Supplier</th>
-                <th>External Location</th>
-                <th>Contact</th>
-                <th>Phone</th>
-                <th>POs</th>
-              </tr>
-            </thead>
-            <tbody>
-              {suppliers.map((s) => (
-                <tr key={s.id}>
-                  <td style={{ fontWeight: 600 }}>{s.name}</td>
-                  <td>{s.cityRegion ?? "External"}</td>
-                  <td>{s.contactPerson ?? "-"}</td>
-                  <td>{s.phone ?? "-"}</td>
-                  <td>{s._count?.purchaseOrders ?? 0}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
+            </div>
+          </form>
+        </AppModal>
       )}
     </div>
   );

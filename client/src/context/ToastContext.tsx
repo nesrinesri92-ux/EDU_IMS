@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
-import { CheckCircle2, XCircle, X } from "lucide-react";
+import { XCircle, X } from "lucide-react";
 
 interface ToastItem {
   id: number;
@@ -31,20 +31,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={{ success, error }}>
       {children}
-      <div
-        style={{
-          position: "fixed",
-          bottom: 20,
-          right: 20,
-          zIndex: 9999,
-          display: "grid",
-          gap: 8,
-          maxWidth: 360,
-        }}
-      >
+      <div style={{ position: "fixed", bottom: 20, right: 20, zIndex: 9999, display: "grid", gap: 8, maxWidth: 370 }}>
         {toasts.map((t) => (
           <div
             key={t.id}
+            className={t.type === "success" ? "toast-success-glow" : "error-shake"}
             style={{
               display: "flex",
               alignItems: "center",
@@ -52,15 +43,21 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               gap: 10,
               padding: "11px 14px",
               borderRadius: 10,
-              boxShadow: "0 10px 25px rgba(15, 23, 42, 0.16)",
-              background: t.type === "success" ? "#065f46" : "#991b1b",
+              boxShadow: "0 10px 25px rgba(13, 27, 42, 0.22)",
+              background: t.type === "success" ? "#1E8449" : "#E74C3C",
               color: "#ffffff",
               fontSize: 13,
               fontWeight: 500,
             }}
           >
             <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              {t.type === "success" ? <CheckCircle2 size={16} /> : <XCircle size={16} />}
+              {t.type === "success" ? (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
+                  <path className="svg-check-draw" d="M5 13l4 4L19 7" />
+                </svg>
+              ) : (
+                <XCircle size={17} />
+              )}
               {t.message}
             </span>
             <button

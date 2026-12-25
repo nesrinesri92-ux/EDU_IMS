@@ -1,12 +1,16 @@
-import { Component, useEffect,useRef, useState, type ErrorInfo, type ReactNode } from "react";
+import { Component, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
 import {
   LogOut, Users, Building2, ShieldAlert, UserCircle, LayoutDashboard,
-  Package,Search, ArrowLeftRight, ClipboardList, ShoppingCart, Cpu, Bell, Clock, Truck, Wrench,
+  Package, ArrowLeftRight, ClipboardList, ShoppingCart, Cpu, Bell, Clock,
+  Truck, Wrench, Search, Menu,
 } from "lucide-react";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { ToastProvider } from "./context/ToastContext";
+import { ModalProvider } from "./context/ModalContext";
 import { apiFetch } from "./lib/api";
 import UserAvatar from "./components/UserAvatar";
+import { EduOfficialCrest } from "./components/EduEmblems";
+import ShimmerLoader from "./components/ShimmerLoader";
 import LoginPage from "./pages/LoginPage";
 import DashboardPage from "./pages/DashboardPage";
 import CataloguePage from "./pages/CataloguePage";
@@ -21,11 +25,11 @@ import AdminUsersPage from "./pages/AdminUsersPage";
 import AdminOrgPage from "./pages/AdminOrgPage";
 import AuditLogPage from "./pages/AuditLogPage";
 import AccountPage from "./pages/AccountPage";
-import { EduOfficialCrest } from "./components/EduEmblems";
- import { ModalProvider } from "./context/ModalContext";
+
 type Tab =
   | "home" | "catalogue" | "assets" | "maintenance" | "requests"
-  | "procurement" | "finance" | "supplierPortal" | "ledger" | "users" | "org" | "audit" | "account";
+  | "procurement" | "finance" | "supplierPortal" | "ledger"
+  | "users" | "org" | "audit" | "account";
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state: { error: Error | null } = { error: null };
@@ -34,7 +38,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
   render() {
     if (this.state.error) {
       return (
-        <div style={{ padding: 32, fontFamily: "system-ui", color: "#991b1b", background: "#fef2f2", minHeight: "100vh" }}>
+        <div style={{ padding: 32, fontFamily: "var(--font-sans)", color: "#991b1b", background: "#fef2f2", minHeight: "100vh" }}>
           <h2>Something went wrong in the UI</h2>
           <pre style={{ background: "#fff", padding: 16, borderRadius: 8 }}>{this.state.error.message}</pre>
         </div>
@@ -47,36 +51,38 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
 function Workspace() {
   const { user, logout } = useAuth();
   const [tab, setTab] = useState<Tab>("home");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [globalSearch, setGlobalSearch] = useState("");
   const [reqAlertCount, setReqAlertCount] = useState(0);
   const [procAlertCount, setProcAlertCount] = useState(0);
   const [finAlertCount, setFinAlertCount] = useState(0);
   const [supAlertCount, setSupAlertCount] = useState(0);
-  const [universityName, setUniversityName] = useState("University Inventory");
+  const [universityName, setUniversityName] = useState("Ethiopian Defence Univ.");
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
- const [globalSearch, setGlobalSearch] = useState("");
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
   const loadBranding = () => {
     fetch("/api/auth/branding")
       .then((r) => r.json())
       .then((b) => {
-        if (b.universityName) setUniversityName(b.universityName);
+        if (b.universityName && b.universityName !== "University Inventory System") {
+          setUniversityName(b.universityName);
+        }
         setLogoUrl(b.logoUrl || null);
       })
       .catch(() => {});
   };
-const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-useEffect(() => {
-  const onKeyDown = (e: KeyboardEvent) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-      e.preventDefault();
-      searchInputRef.current?.focus();
-    }
-  };
-  window.addEventListener("keydown", onKeyDown);
-  return () => window.removeEventListener("keydown", onKeyDown);
-}, []);
   useEffect(() => {
     loadBranding();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
   useEffect(() => {
@@ -92,251 +98,264 @@ useEffect(() => {
   }, [user, tab]);
 
   if (!user) return null;
-  
+
   const isAdmin = user.role === "ADMIN";
   const isSupplier = user.role === "SUPPLIER";
-  const isStorekeeper = user.role === "STORE_KEEPER";
-  const canSeeCatalogue = !isSupplier;
+  const canSeeCatalogue = !isSupplier && !isAdmin;
   const canSeeRequests = !isSupplier && user.role !== "FINANCE";
-  const canSeeMaintenance = !isSupplier && user.role !== "FINANCE";
-  const canSeeAssets = ["ADMIN", "STORE_KEEPER", "UNIVERSITY_APPROVER"].includes(user.role);
-  const canSeeLedger = ["ADMIN", "STORE_KEEPER", "PROCUREMENT", "UNIVERSITY_APPROVER"].includes(user.role);
-  const canSeeProcurement = ["ADMIN", "PROCUREMENT", "STORE_KEEPER", "UNIVERSITY_APPROVER", ].includes(user.role);
-  const canSeeFinance = ["ADMIN", "FINANCE", "UNIVERSITY_APPROVER", "COLLEGE_APPROVER"].includes(user.role);
+  const canSeeAssets = user.role === "STORE_KEEPER";
+  const canSeeMaintenance = user.role === "STORE_KEEPER";
+  const canSeeLedger = user.role === "STORE_KEEPER";
+  const canSeeProcurement = ["ADMIN", "PROCUREMENT", "STORE_KEEPER", "UNIVERSITY_APPROVER"].includes(user.role);
+  const canSeeFinance = ["FINANCE", "COLLEGE_APPROVER", "UNIVERSITY_APPROVER"].includes(user.role);
   const totalAlerts = reqAlertCount + procAlertCount + finAlertCount + supAlertCount;
 
+  const navItems: Array<{ id: Tab; label: string; icon: ReactNode; badge?: number }> = [
+    { id: "home", label: "Overview", icon: <LayoutDashboard size={17} /> },
+    ...(isSupplier ? [{ id: "supplierPortal" as Tab, label: "Supplier Portal", icon: <Truck size={17} />, badge: supAlertCount }] : []),
+    ...(canSeeCatalogue ? [{ id: "catalogue" as Tab, label: "Catalogue", icon: <Package size={17} /> }] : []),
+    ...(canSeeAssets ? [{ id: "assets" as Tab, label: "Assets & Barcodes", icon: <Cpu size={17} /> }] : []),
+    ...(canSeeMaintenance ? [{ id: "maintenance" as Tab, label: "Service & Garage", icon: <Wrench size={17} /> }] : []),
+    ...(canSeeRequests ? [{ id: "requests" as Tab, label: "Requests", icon: <ClipboardList size={17} />, badge: reqAlertCount }] : []),
+    ...(canSeeProcurement
+      ? [{
+          id: "procurement" as Tab,
+          label: user.role === "STORE_KEEPER" ? "Incoming Deliveries" : user.role === "ADMIN" ? "Purchase Approvals" : "Procurement",
+          icon: <ShoppingCart size={17} />,
+          badge: procAlertCount,
+        }]
+      : []),
+    ...(canSeeFinance ? [{ id: "finance" as Tab, label: "Finance & Budgets", icon: <ClipboardList size={17} />, badge: finAlertCount }] : []),
+    ...(canSeeLedger ? [{ id: "ledger" as Tab, label: "Stock Ledger", icon: <ArrowLeftRight size={17} /> }] : []),
+    ...(isAdmin
+      ? [
+          { id: "users" as Tab, label: "Users", icon: <Users size={17} /> },
+          { id: "org" as Tab, label: "Colleges & Depts", icon: <Building2 size={17} /> },
+          { id: "audit" as Tab, label: "Audit Log", icon: <ShieldAlert size={17} /> },
+        ]
+      : []),
+    { id: "account", label: "My Profile", icon: <UserCircle size={17} /> },
+  ];
+
+  const activeIdx = Math.max(0, navItems.findIndex((n) => n.id === tab));
+
   return (
-    <div style={{ display: "flex", minHeight: "100vh", fontFamily: "system-ui, sans-serif" }}>
-      <aside style={{ width: 255, background: "linear-gradient(180deg, #0f172a 0%, #111827 100%)", color: "#fff", padding: 20, display: "flex", flexDirection: "column", justifyContent: "space-between", flexShrink: 0 }}>
+    <div style={{ display: "flex", minHeight: "100vh" }}>
+      <aside
+        className="app-sidebar"
+        style={{
+          width: sidebarCollapsed ? 76 : 245,
+          padding: sidebarCollapsed ? "18px 12px" : 20,
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "space-between",
+        }}
+      >
         <div>
           <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 18 }}>
-         {logoUrl ? (
-           <img
-             src={logoUrl}
-             alt="EDU Logo"
-             onError={() => setLogoUrl(null)}
-             style={{ width: 38, height: 38, objectFit: "contain", borderRadius: 8, background: "#fff", padding: 2 }}
-           />
-         ) : (
-           <EduOfficialCrest size={38} />
-         )}
-         <div>
-           <div style={{ fontSize: 10, color: "#facc15", fontWeight: 700, letterSpacing: "0.05em" }}>EDU • BISHOFTU</div>
-           <h2 style={{ fontSize: 14, margin: 0, color: "#fff" }}>
-             {universityName === "University Inventory System" ? "Ethiopian Defence Univ." : universityName}
-           </h2>
-         </div>
-       </div>
-
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 20, padding: "10px 12px", background: "rgba(255,255,255,0.06)", borderRadius: 10, border: "1px solid rgba(255,255,255,0.08)" }}>
-            <UserAvatar fullName={user.fullName} avatarUrl={user.avatarUrl} size={36} />
-            <div style={{ fontSize: 12, overflow: "hidden" }}>
-              <div style={{ fontWeight: 700, color: "#fff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{user.fullName}</div>
-              <div style={{ color: "#38bdf8", fontWeight: 600, marginTop: 1 }}>{user.role}</div>
-            </div>
-          </div>
-  
-          <nav style={{ display: "grid", gap: 5 }}>
-            <NavBtn active={tab === "home"} onClick={() => setTab("home")} icon={<LayoutDashboard size={16} />} label="Overview" />
-            {isSupplier && (
-              <NavBtn active={tab === "supplierPortal"} onClick={() => setTab("supplierPortal")} icon={<Truck size={16} />} label="Supplier Portal" badge={supAlertCount} />
-            )}
-            {canSeeCatalogue && (
-              <NavBtn active={tab === "catalogue"} onClick={() => setTab("catalogue")} icon={<Package size={16} />} label="Catalogue" />
-            )}
-            {canSeeAssets && (
-              <NavBtn active={tab === "assets"} onClick={() => setTab("assets")} icon={<Cpu size={16} />} label="Assets & Barcodes" />
-            )}
-            {canSeeMaintenance && (
-              <NavBtn active={tab === "maintenance"} onClick={() => setTab("maintenance")} icon={<Wrench size={16} />} label="Service & Garage" />
-            )}
-            {canSeeRequests && (
-              <NavBtn active={tab === "requests"} onClick={() => setTab("requests")} icon={<ClipboardList size={16} />} label="Requests" badge={reqAlertCount} />
-            )}
-            {canSeeFinance && (
-              <NavBtn active={tab === "finance"} onClick={() => setTab("finance")} icon={<Building2 size={16} />} label="Finance & Budgets" badge={finAlertCount} />
-            )}
-            {canSeeProcurement && (
-              <NavBtn
-                active={tab === "procurement"}
-                onClick={() => setTab("procurement")}
-                icon={isStorekeeper ? <Truck size={16} /> : <ShoppingCart size={16} />}
-               // label={isStorekeeper ? "Incoming Deliveries" : "Procurement"}
-                
-                label={
-                user.role === "STORE_KEEPER"
-                  ? "Incoming Deliveries"
-                  : user.role === "ADMIN"
-                  ? "Purchase Approvals"
-                  : "Procurement"
-                  
-}badge={procAlertCount}
+            {logoUrl ? (
+              <img
+                src={logoUrl}
+                alt="EDU Logo"
+                onError={() => setLogoUrl(null)}
+                style={{ width: 38, height: 38, objectFit: "contain", borderRadius: 8, background: "#fff", padding: 2, flexShrink: 0 }}
               />
+            ) : (
+              <span style={{ flexShrink: 0 }}><EduOfficialCrest size={38} /></span>
             )}
-            {canSeeLedger && (
-              <NavBtn active={tab === "ledger"} onClick={() => setTab("ledger")} icon={<ArrowLeftRight size={16} />} label="Stock Ledger" />
+            {!sidebarCollapsed && (
+              <div style={{ overflow: "hidden" }}>
+                <div style={{ fontSize: 10, color: "#F1C40F", fontWeight: 700, letterSpacing: "0.05em" }}>EDU • BISHOFTU</div>
+                <h2 style={{ fontSize: 14, margin: 0, color: "#fff", whiteSpace: "nowrap" }}>{universityName}</h2>
+              </div>
             )}
-            {isAdmin && (
-              <>
-                <NavBtn active={tab === "users"} onClick={() => setTab("users")} icon={<Users size={16} />} label="Users" />
-                <NavBtn active={tab === "org"} onClick={() => setTab("org")} icon={<Building2 size={16} />} label="Colleges & Depts" />
-                <NavBtn active={tab === "audit"} onClick={() => setTab("audit")} icon={<ShieldAlert size={16} />} label="Audit Log" />
-              </>
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 18, padding: "8px", background: "#162638", borderRadius: 8 }}>
+            <UserAvatar fullName={user.fullName} avatarUrl={user.avatarUrl} size={34} />
+            {!sidebarCollapsed && (
+              <div style={{ fontSize: 12, overflow: "hidden" }}>
+                <div style={{ fontWeight: 600, color: "#fff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{user.fullName}</div>
+                <div style={{ color: "#38bdf8" }}>{user.role}</div>
+              </div>
             )}
-            <NavBtn active={tab === "account"} onClick={() => setTab("account")} icon={<UserCircle size={16} />} label="My Profile" />
+          </div>
+
+          <nav className="nav-list">
+            <span
+              className="nav-active-bar"
+              style={{ transform: `translateY(${activeIdx * 42 + 2}px)` }}
+            />
+            {navItems.map((item) => {
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  title={item.label}
+                  onClick={() => setTab(item.id)}
+                  style={{
+                    height: 38,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: sidebarCollapsed ? "center" : "space-between",
+                    padding: sidebarCollapsed ? "0 8px" : "0 12px 0 14px",
+                    borderRadius: 8,
+                    border: "none",
+                    background: active ? "#1A73E8" : "transparent",
+                    color: "#fff",
+                    fontSize: 14,
+                    fontWeight: 500,
+                  }}
+                >
+                  <span style={{ display: "flex", alignItems: "center", gap: 10, whiteSpace: "nowrap" }}>
+                    {item.icon}
+                    {!sidebarCollapsed && <span>{item.label}</span>}
+                  </span>
+                  {!sidebarCollapsed && item.badge !== undefined && item.badge > 0 && (
+                    <span style={{ background: "#E74C3C", color: "#fff", fontSize: 11, fontWeight: 700, padding: "1px 7px", borderRadius: 999 }}>
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </nav>
         </div>
- 
+
         <button
           onClick={() => logout()}
-          style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", background: "rgba(255,255,255,0.08)", color: "#f8fafc", border: "none", borderRadius: 8 }}
+          title="Sign Out"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: sidebarCollapsed ? "center" : "flex-start",
+            gap: 8,
+            padding: "10px 12px",
+            background: "#162638",
+            color: "#f8fafc",
+            border: "none",
+            borderRadius: 8,
+          }}
         >
-          <LogOut size={16} /> Sign Out
+          <LogOut size={16} />
+          {!sidebarCollapsed && <span>Sign Out</span>}
         </button>
       </aside>
-       <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, background: "#f1f5f9" }}>
+
+      <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, background: "#F9FAFB" }}>
         <header
-       style={{
-         background: "#0D1B2A",
-         borderBottom: "1px solid #1E293B",
-         padding: "11px 28px",
-         display: "flex",
-         justifyContent: "space-between",
-         alignItems: "center",
-         gap: 12,
-         color: "#FFFFFF",
-       }}
-     >
-       <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
-         <strong style={{ color: "#FFFFFF", fontSize: 13 }}>
-           {user.supplier
-             ? `Vendor Portal • ${user.supplier.name}`
-             : user.department
-             ? `${user.college?.code} • ${user.department.name}`
-             : user.college
-             ? user.college.name
-             : "Ethiopian Defence University • Central Command"}
-         </strong>
+          style={{
+            background: "#0D1B2A",
+            borderBottom: "1px solid #1E293B",
+            padding: "11px 24px",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 12,
+            color: "#FFFFFF",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <button
+              onClick={() => setSidebarCollapsed((c) => !c)}
+              title="Toggle Sidebar"
+              style={{ background: "#162638", borderColor: "#334155", color: "#fff", padding: "6px 9px", display: "inline-flex", alignItems: "center" }}
+            >
+              <Menu size={16} />
+            </button>
 
-         {canSeeRequests && (
-           <form
-             onSubmit={(e) => {
-               e.preventDefault();
-               setTab("requests");
-             }}
-             style={{
-               display: "flex",
-               alignItems: "center",
-               border: "1px solid #334155",
-               borderRadius: 8,
-               padding: "2px 10px",
-               background: "#162638",
-             }}
-           >
-             <Search size={14} color="#94A3B8" />
-             <input
-               ref={searchInputRef}
-               placeholder="Search requests..."
-               value={globalSearch}
-               onChange={(e) => setGlobalSearch(e.target.value)}
-               style={{
-                 border: "none",
-                 background: "transparent",
-                 color: "#FFFFFF",
-                 boxShadow: "none",
-                 padding: "4px 8px",
-                 fontSize: 13,
-                 width: 170,
-               }}
-             />
-             <span style={{ fontSize: 10, fontFamily: "var(--font-mono)", color: "#94A3B8", border: "1px solid #334155", borderRadius: 4, padding: "1px 5px" }}>
-               Ctrl+K
-             </span>
-           </form>
-         )}
-       </div>
+            <strong style={{ color: "#FFFFFF", fontSize: 13 }}>
+              {user.supplier
+                ? `Vendor Portal • ${user.supplier.name}`
+                : user.department
+                ? `${user.college?.code} • ${user.department.name}`
+                : user.college
+                ? user.college.name
+                : "Ethiopian Defence University • Central Command"}
+            </strong>
 
-       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-         <span
-           style={{
-             display: "inline-flex",
-             alignItems: "center",
-             gap: 5,
-             fontSize: 12,
-             color: "#CBD5E1",
-             background: "#162638",
-             padding: "5px 10px",
-             borderRadius: 999,
-             border: "1px solid #334155",
-           }}
-         >
-           <Clock size={13} /> Auto-Lock: 15m
-         </span>
+            {canSeeRequests && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setTab("requests");
+                }}
+                style={{ display: "flex", alignItems: "center", border: "1px solid #334155", borderRadius: 8, padding: "2px 10px", background: "#162638" }}
+              >
+                <Search size={14} color="#94A3B8" />
+                <input
+                  ref={searchInputRef}
+                  placeholder="Search requests..."
+                  value={globalSearch}
+                  onChange={(e) => setGlobalSearch(e.target.value)}
+                  style={{ border: "none", background: "transparent", color: "#FFFFFF", boxShadow: "none", padding: "4px 8px", fontSize: 13, width: 160 }}
+                />
+                <span style={{ fontSize: 10, fontFamily: "var(--font-mono)", color: "#94A3B8", border: "1px solid #334155", borderRadius: 4, padding: "1px 5px" }}>
+                  Ctrl+K
+                </span>
+              </form>
+            )}
+          </div>
 
-         <button
-           onClick={() =>
-             setTab(
-               supAlertCount > 0
-                 ? "supplierPortal"
-                 : finAlertCount > 0
-                 ? "finance"
-                 : reqAlertCount > 0
-                 ? "requests"
-                 : procAlertCount > 0
-                 ? "procurement"
-                 : "home"
-             )
-           }
-           style={{
-             display: "inline-flex",
-             alignItems: "center",
-             gap: 6,
-             fontSize: 13,
-             background: totalAlerts > 0 ? "#F1C40F" : "#162638",
-             borderColor: totalAlerts > 0 ? "#F1C40F" : "#334155",
-             color: totalAlerts > 0 ? "#0D1B2A" : "#E2E8F0",
-             fontWeight: 600,
-           }}
-         >
-           <Bell size={14} />
-           {totalAlerts > 0 ? `${totalAlerts} Alerts` : "Inbox Clear"}
-         </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, color: "#CBD5E1", background: "#162638", padding: "5px 10px", borderRadius: 999, border: "1px solid #334155" }}>
+              <Clock size={13} /> Auto-Lock: 15m
+            </span>
 
-         <button
-           onClick={() => setTab("account")}
-           style={{
-             display: "inline-flex",
-             alignItems: "center",
-             gap: 7,
-             padding: "4px 10px",
-             background: "#162638",
-             borderColor: "#334155",
-             color: "#FFFFFF",
-           }}
-           title="Open My Profile"
-         >
-           <UserAvatar fullName={user.fullName} avatarUrl={user.avatarUrl} size={22} />
-           <span style={{ fontSize: 12, fontWeight: 600 }}>{user.username}</span>
-         </button>
-       </div>
-     </header>
+            <button
+              onClick={() =>
+                setTab(
+                  supAlertCount > 0
+                    ? "supplierPortal"
+                    : finAlertCount > 0
+                    ? "finance"
+                    : reqAlertCount > 0
+                    ? "requests"
+                    : procAlertCount > 0
+                    ? "procurement"
+                    : "home"
+                )
+              }
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                fontSize: 13,
+                background: totalAlerts > 0 ? "#F1C40F" : "#162638",
+                borderColor: totalAlerts > 0 ? "#F1C40F" : "#334155",
+                color: totalAlerts > 0 ? "#0D1B2A" : "#E2E8F0",
+                fontWeight: 600,
+              }}
+            >
+              <Bell size={14} />
+              {totalAlerts > 0 ? `${totalAlerts} Alerts` : "Inbox Clear"}
+            </button>
 
-        <main style={{ flex: 1, padding: 28 }}>
-          <div style={{ maxWidth: 1280, margin: "0 auto", background: "#ffffff", borderRadius: 14, padding: 26, border: "1px solid #e2e8f0", boxShadow: "0 4px 16px rgba(15, 23, 42, 0.04)" }}>
+            <button
+              onClick={() => setTab("account")}
+              style={{ display: "inline-flex", alignItems: "center", gap: 7, padding: "4px 10px", background: "#162638", borderColor: "#334155", color: "#FFFFFF" }}
+            >
+              <UserAvatar fullName={user.fullName} avatarUrl={user.avatarUrl} size={22} />
+              <span style={{ fontSize: 12, fontWeight: 600 }}>{user.username}</span>
+            </button>
+          </div>
+        </header>
+
+        <main style={{ flex: 1, padding: 26 }}>
+          <div style={{ maxWidth: 1260, margin: "0 auto", background: "#ffffff", borderRadius: 12, padding: 24, border: "1px solid #E5E7EB", boxShadow: "0 1px 4px rgba(13, 27, 42, 0.05)" }}>
             {tab === "home" && <DashboardPage onNavigate={(t: Tab) => setTab(t)} />}
             {tab === "supplierPortal" && isSupplier && <SupplierPortalPage />}
             {tab === "catalogue" && canSeeCatalogue && <CataloguePage />}
             {tab === "assets" && canSeeAssets && <AssetsCenterPage />}
             {tab === "maintenance" && canSeeMaintenance && <MaintenancePage />}
-            {tab === "requests" && canSeeRequests && <RequestsPage />}
-            {tab === "finance" && canSeeFinance && <FinancePage />}
+            {tab === "requests" && canSeeRequests && <RequestsPage externalSearch={globalSearch} />}
             {tab === "procurement" && canSeeProcurement && <ProcurementPage />}
+            {tab === "finance" && canSeeFinance && <FinancePage />}
             {tab === "ledger" && canSeeLedger && <StockLedgerPage />}
             {tab === "users" && isAdmin && <AdminUsersPage />}
             {tab === "org" && isAdmin && <AdminOrgPage onBrandingChanged={loadBranding} />}
             {tab === "audit" && isAdmin && <AuditLogPage />}
             {tab === "account" && <AccountPage />}
-            {tab === "requests" && canSeeRequests && <RequestsPage externalSearch={globalSearch} />}
           </div>
         </main>
       </div>
@@ -344,36 +363,15 @@ useEffect(() => {
   );
 }
 
-function NavBtn({ active, onClick, icon, label, badge }: { active: boolean; onClick: () => void; icon: React.ReactNode; label: string; badge?: number }) {
-  return (
-    <button
-      onClick={onClick}
-      style={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        padding: "10px 12px",
-        borderRadius: 8,
-        border: "none",
-        background: active ? "linear-gradient(90deg, #2563eb, #1d4ed8)" : "transparent",
-        color: active ? "#fff" : "#cbd5e1",
-        cursor: "pointer",
-        textAlign: "left",
-        fontSize: 13,
-        boxShadow: active ? "0 4px 12px rgba(37, 99, 235, 0.35)" : "none",
-      }}
-    >
-      <span style={{ display: "flex", alignItems: "center", gap: 10 }}>{icon} {label}</span>
-      {badge !== undefined && badge > 0 && (
-        <span style={{ background: "#ef4444", color: "#fff", fontSize: 11, fontWeight: 700, padding: "2px 7px", borderRadius: 999 }}>{badge}</span>
-      )}
-    </button>
-  );
-}
-
 function AppGate() {
   const { user, loading } = useAuth();
-  if (loading) return <div style={{ padding: 40, fontFamily: "system-ui" }}>Loading session...</div>;
+  if (loading) {
+    return (
+      <div style={{ padding: 40, maxWidth: 800, margin: "40px auto" }}>
+        <ShimmerLoader rows={3} />
+      </div>
+    );
+  }
   if (!user) return <LoginPage />;
   return <Workspace key={user.id} />;
 }

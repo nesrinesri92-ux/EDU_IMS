@@ -1,3 +1,4 @@
+ import {useEffect, useRef, useState} from "react";
 const STYLE_MAP: Record<string, { bg: string; fg: string; border: string; dot: string; label: string }> = {
   // Pending Approvals — Yellow #F1C40F
   PENDING_DEPT_HEAD: { bg: "#FEF9C3", fg: "#713F12", border: "#F1C40F", dot: "#F1C40F", label: "Pending Dept Head" },
@@ -55,7 +56,22 @@ const STYLE_MAP: Record<string, { bg: string; fg: string; border: string; dot: s
   LOW: { bg: "#F9FAFB", fg: "#6B7280", border: "#E5E7EB", dot: "#6B7280", label: "Low" },
 };
 
+ 
+// ...keep STYLE_MAP unchanged...
+
 export default function StatusBadge({ status }: { status: string }) {
+  const prevStatus = useRef(status);
+  const [pulsing, setPulsing] = useState(false);
+
+  useEffect(() => {
+    if (prevStatus.current !== status) {
+      prevStatus.current = status;
+      setPulsing(true);
+      const t = window.setTimeout(() => setPulsing(false), 200);
+      return () => window.clearTimeout(t);
+    }
+  }, [status]);
+
   const s = STYLE_MAP[status] ?? {
     bg: "#E5E7EB",
     fg: "#374151",
@@ -66,6 +82,7 @@ export default function StatusBadge({ status }: { status: string }) {
 
   return (
     <span
+      className={`status-chip ${pulsing ? "status-chip-pulse" : ""}`}
       style={{
         display: "inline-flex",
         alignItems: "center",
@@ -85,3 +102,5 @@ export default function StatusBadge({ status }: { status: string }) {
     </span>
   );
 }
+
+  
