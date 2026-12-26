@@ -16,8 +16,13 @@ const loginSchema = z.object({
 });
 
 const changePasswordSchema = z.object({
-  currentPassword: z.string().min(1),
-  newPassword: z.string().min(8, "New password must be at least 8 characters"),
+  currentPassword: z.string().min(1, "Current password is required"),
+  newPassword: z
+    .string()
+    .min(8, "New password must be at least 8 characters")
+    .regex(/[A-Z]/, "New password must contain at least 1 uppercase letter")
+    .regex(/[a-z]/, "New password must contain at least 1 lowercase letter")
+    .regex(/[0-9]/, "New password must contain at least 1 number"),
 });
 
 const updateProfileSchema = z.object({
@@ -36,6 +41,7 @@ function formatUserResponse(user: {
   phone: string | null;
   jobTitle: string | null;
   avatarUrl: string | null;
+  lastLoginAt?: Date | null;
   role: string;
   college: { id: string; code: string; name: string } | null;
   department: { id: string; code: string; name: string } | null;
@@ -49,6 +55,7 @@ function formatUserResponse(user: {
     phone: user.phone ?? null,
     jobTitle: user.jobTitle ?? null,
     avatarUrl: user.avatarUrl ?? null,
+    lastLoginAt: user.lastLoginAt ? user.lastLoginAt.toISOString() : null,
     role: user.role,
     college: user.college ? { id: user.college.id, code: user.college.code, name: user.college.name } : null,
     department: user.department ? { id: user.department.id, code: user.department.code, name: user.department.name } : null,
@@ -63,54 +70,9 @@ router.get("/branding", async (_req, res, next) => {
     });
     const map = new Map(settings.map((s) => [s.key, s.value]));
     res.json({
-      universityName: map.get("UNIVERSITY_NAME") || "University Inventory System",
+      universityName: map.get("UNIVERSITY_NAME") || "EDU Inventory and Procurement Management System",
       logoUrl: map.get("UNIVERSITY_LOGO_URL") || null,
     });
-  } catch (err) {
-    next(err);
-  }
-});
-
-router.get("/demo-accounts", async (_req, res, next) => {
-  try {
-    const setting = await prisma.systemSetting.findUnique({
-      where: { key: "SHOW_DEMO_ACCOUNTS" },
-    });
-    if (setting?.value === "false") {
-      return res.json({ accounts: [] });
-    }
-
-    let users = await prisma.user.findMany({
-      where: { isActive: true, isDemoAccount: true },
-      orderBy: [{ role: "asc" }, { username: "asc" }],
-      select: {
-        username: true,
-        fullName: true,
-        role: true,
-        college: { select: { code: true } },
-        department: { select: { name: true } },
-        supplier: { select: { name: true } },
-      },
-    });
-
-    // Fallback if DB hasn't been re-seeded after adding isDemoAccount
-    if (users.length === 0) {
-      users = await prisma.user.findMany({
-        where: { isActive: true },
-        orderBy: [{ role: "asc" }, { username: "asc" }],
-        take: 15,
-        select: {
-          username: true,
-          fullName: true,
-          role: true,
-          college: { select: { code: true } },
-          department: { select: { name: true } },
-          supplier: { select: { name: true } },
-        },
-      });
-    }
-
-    res.json({ accounts: users });
   } catch (err) {
     next(err);
   }
@@ -161,13 +123,14 @@ router.post("/login", async (req, res, next) => {
       throw new AppError(401, `Invalid username or password (${5 - attempts} attempts remaining)`);
     }
 
-    await prisma.user.update({
+    const updatedUser = await prisma.user.update({
       where: { id: user.id },
       data: {
         failedLoginAttempts: 0,
         lockedUntil: null,
         lastLoginAt: new Date(),
       },
+      include: { college: true, department: true, supplier: true },
     });
 
     const token = signAuthToken(user.id);
@@ -185,7 +148,7 @@ router.post("/login", async (req, res, next) => {
       entityId: user.id,
     });
 
-    res.json({ user: formatUserResponse(user) });
+    res.json({ user: formatUserResponse(updatedUser) });
   } catch (err) {
     next(err);
   }
@@ -255,10 +218,14 @@ router.patch("/profile", requireAuth, async (req, res, next) => {
 router.post("/change-password", requireAuth, async (req, res, next) => {
   try {
     const { currentPassword, newPassword } = changePasswordSchema.parse(req.body);
+    if (currentPassword === newPassword) {
+      throw new AppError(400, "New password must be different from your current password.");
+    }
+
     const user = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id } });
 
     if (!verifyPassword(currentPassword, user.passwordHash)) {
-      throw new AppError(400, "Current password is incorrect");
+      throw new AppError(400, "Current password is incorrect.");
     }
 
     await prisma.user.update({
@@ -273,7 +240,7 @@ router.post("/change-password", requireAuth, async (req, res, next) => {
       entityId: user.id,
     });
 
-    res.json({ message: "Password updated successfully" });
+    res.json({ message: "Password updated securely." });
   } catch (err) {
     next(err);
   }

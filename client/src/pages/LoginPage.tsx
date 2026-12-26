@@ -1,56 +1,37 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Lock, LogIn } from "lucide-react";
+import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
+import { Eye, EyeOff, Lock, LogIn, ShieldCheck, TriangleAlert } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
-
-interface DemoAccount {
-  username: string;
-  fullName: string;
-  role: string;
-  college: { code: string } | null;
-  department: { name: string } | null;
-  supplier: { name: string } | null;
-}
+import { CampusCard, CoeEmblem, EduOfficialCrest } from "../components/EduEmblems";
 
 export default function LoginPage() {
   const { login, logoutReason } = useAuth();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [demoAccounts, setDemoAccounts] = useState<DemoAccount[]>([]);
-  const [demoLoadError, setDemoLoadError] = useState(false);
-  const [universityName, setUniversityName] = useState("University Inventory System");
+  const [showPassword, setShowPassword] = useState(false);
+  const [capsLockOn, setCapsLockOn] = useState(false);
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const loadLoginInfo = useCallback(() => {
-    setDemoLoadError(false);
-    fetch("/api/auth/demo-accounts")
-      .then((r) => {
-        if (!r.ok) throw new Error("Failed");
-        return r.json();
-      })
-      .then((d) => setDemoAccounts(d.accounts ?? []))
-      .catch(() => setDemoLoadError(true));
-
+  useEffect(() => {
     fetch("/api/auth/branding")
       .then((r) => r.json())
-      .then((b) => {
-        if (b.universityName) setUniversityName(b.universityName);
-        setLogoUrl(b.logoUrl || null);
-      })
+      .then((b) => setLogoUrl(b.logoUrl || null))
       .catch(() => {});
   }, []);
 
-  useEffect(() => {
-    loadLoginInfo();
-  }, [loadLoginInfo]);
+  const checkCaps = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (typeof e.getModifierState === "function") {
+      setCapsLockOn(e.getModifierState("CapsLock"));
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
     setSubmitting(true);
     try {
-      await login(username, password);
+      await login(username.trim(), password);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed");
     } finally {
@@ -59,104 +40,169 @@ export default function LoginPage() {
   };
 
   return (
-    <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", background: "#f1f5f9", padding: 16 }}>
-      <div style={{ width: "100%", maxWidth: 480, background: "#fff", borderRadius: 12, padding: 28, boxShadow: "0 4px 20px rgba(0,0,0,0.08)" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
-          {logoUrl ? (
-            <img
-              src={logoUrl}
-              alt={universityName}
-              onError={() => setLogoUrl(null)}
-              style={{ width: 38, height: 38, objectFit: "contain", borderRadius: 6 }}
-            />
-          ) : (
-            <Lock size={22} color="#1d4ed8" />
-          )}
-          <h1 style={{ fontSize: 20, margin: 0 }}>{universityName}</h1>
+    <div
+      style={{
+        minHeight: "100vh",
+        display: "grid",
+        gridTemplateColumns: "repeat(auto-fit, minmax(360px, 1fr))",
+        background: "#0D1B2A",
+      }}
+    >
+      {/* Left Hero Showcase */}
+      <div
+        style={{
+          background: "linear-gradient(155deg, #0D1B2A 0%, #1A73E8 125%)",
+          color: "#fff",
+          padding: "40px 44px",
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "space-between",
+          gap: 24,
+        }}
+      >
+        <div>
+          <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 18 }}>
+            {logoUrl ? (
+              <img
+                src={logoUrl}
+                alt="EDU Logo"
+                onError={() => setLogoUrl(null)}
+                style={{ width: 60, height: 60, objectFit: "contain", borderRadius: 10, background: "#fff", padding: 4 }}
+              />
+            ) : (
+              <EduOfficialCrest size={60} />
+            )}
+            <div>
+              <div style={{ fontSize: 12, color: "#F1C40F", fontWeight: 700, letterSpacing: "0.06em" }}>
+                EDU • BISHOFTU • EST. 2001
+              </div>
+              <h1 style={{ fontSize: 24, margin: "4px 0 0", color: "#fff" }}>
+                EDU Inventory and Procurement Management System
+              </h1>
+            </div>
+          </div>
+
+          <p style={{ color: "#E5E7EB", fontSize: 14, lineHeight: 1.65, maxWidth: 540 }}>
+            Ethiopian Defence University unified platform for departmental requisitions, multi-level approvals, central store inventory control, college budget governance, and supplier order management.
+          </p>
+
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(155px, 1fr))", gap: 10, marginTop: 24 }}>
+            <CampusCard imageSrc="/campus/main-campus.jpg" title="Main Campus" subtitle="Bishoftu Headquarters" accent="#1A73E8" />
+            <CampusCard imageSrc="/campus/coe-building.jpg" title="College of Engineering" subtitle="Technology & Labs" accent="#E74C3C" />
+            <CampusCard imageSrc="/campus/cbss-building.jpg" title="Business & Social" subtitle="Twin Academic Blocks" accent="#1ABC9C" />
+            <CampusCard imageSrc="/campus/ird-campus.jpg" title="Research & Dev (IRD)" subtitle="Innovation Centers" accent="#F1C40F" />
+          </div>
         </div>
-        <p style={{ color: "#64748b", fontSize: 14, marginTop: 0, marginBottom: 20 }}>
-          Sign in with your assigned university or supplier account
-        </p>
 
-        {logoutReason && (
-          <div style={{ background: "#fef3c7", color: "#92400e", padding: "10px 12px", borderRadius: 8, fontSize: 13, marginBottom: 14 }}>
-            {logoutReason}
-          </div>
-        )}
+        <div style={{ display: "flex", alignItems: "center", gap: 12, paddingTop: 16, borderTop: "1px solid rgba(255,255,255,0.16)", fontSize: 12, color: "#CBD5E1" }}>
+          <CoeEmblem size={34} />
+          <span>Role-Based Access Control • Double-Entry Ledger • Pay-On-Delivery Verification</span>
+        </div>
+      </div>
 
-        {error && (
-          <div style={{ background: "#fee2e2", color: "#991b1b", padding: "10px 12px", borderRadius: 8, fontSize: 13, marginBottom: 14 }}>
-            {error}
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} style={{ display: "grid", gap: 14 }}>
-          <label style={{ display: "grid", gap: 6, fontSize: 14, fontWeight: 500 }}>
-            Username
-            <input value={username} onChange={(e) => setUsername(e.target.value)} required autoFocus />
-          </label>
-
-          <label style={{ display: "grid", gap: 6, fontSize: 14, fontWeight: 500 }}>
-            Password
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-          </label>
-
-          <button
-            type="submit"
-            disabled={submitting}
-            style={{
-              padding: "10px 16px",
-              background: "#1d4ed8",
-              color: "#fff",
-              border: "none",
-              fontWeight: 600,
-              display: "inline-flex",
-              justifyContent: "center",
-              alignItems: "center",
-              gap: 8,
-            }}
-          >
-            <LogIn size={16} /> {submitting ? "Signing in..." : "Sign In"}
-          </button>
-        </form>
-
-        <div style={{ marginTop: 20, paddingTop: 16, borderTop: "1px solid #e2e8f0" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-            <span style={{ fontSize: 12, color: "#64748b" }}>
-              Demo accounts (click to fill, password: <code>Inventory@2026</code>):
+      {/* Right Sign-In Panel */}
+      <div style={{ display: "grid", placeItems: "center", background: "#F9FAFB", padding: 24 }}>
+        <div
+          className="modal-card"
+          style={{
+            maxWidth: 440,
+            padding: 32,
+            boxShadow: "0 16px 40px rgba(13, 27, 42, 0.1)",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
+            <span style={{ width: 38, height: 38, borderRadius: 10, background: "#EFF6FF", color: "#1A73E8", display: "grid", placeItems: "center" }}>
+              <Lock size={19} />
             </span>
-            <button type="button" onClick={loadLoginInfo} style={{ fontSize: 11, padding: "2px 8px" }}>
-              Refresh
-            </button>
+            <div>
+              <h2 style={{ margin: 0, fontSize: 20 }}>Authorized Portal Sign In</h2>
+              <div style={{ fontSize: 12, color: "#6B7280" }}>EDU Inventory & Procurement System</div>
+            </div>
           </div>
 
-          {demoLoadError ? (
-            <div style={{ fontSize: 12, color: "#b91c1c", background: "#fef2f2", padding: 8, borderRadius: 6 }}>
-              Cannot reach API server to load demo accounts. Start the server and click Refresh.
-            </div>
-          ) : demoAccounts.length === 0 ? (
-            <div style={{ fontSize: 12, color: "#64748b" }}>
-              No demo accounts found. Run <code>npm --prefix server run db:seed</code>.
-            </div>
-          ) : (
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-              {demoAccounts.map((acc) => (
-                <button
-                  key={acc.username}
-                  type="button"
-                  title={`${acc.fullName} (${acc.role})`}
-                  onClick={() => {
-                    setUsername(acc.username);
-                    setPassword("Inventory@2026");
-                  }}
-                  style={{ fontSize: 12, padding: "4px 9px" }}
-                >
-                  <strong>{acc.username}</strong>{" "}
-                  <span style={{ color: "#64748b" }}>({acc.role})</span>
-                </button>
-              ))}
+          <p style={{ color: "#4F5B67", fontSize: 13, marginTop: 12, marginBottom: 18 }}>
+            Sign in with your assigned university or registered supplier credentials.
+          </p>
+
+          {logoutReason && (
+            <div style={{ background: "#FEF9C3", color: "#713F12", border: "1px solid #F1C40F", padding: "10px 12px", borderRadius: 8, fontSize: 13, marginBottom: 14 }}>
+              {logoutReason}
             </div>
           )}
+
+          {error && (
+            <div className="error-shake" style={{ background: "#FEE2E2", color: "#7F1D1D", border: "1px solid #E74C3C", padding: "10px 12px", borderRadius: 8, fontSize: 13, marginBottom: 14 }}>
+              {error}
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} style={{ display: "grid", gap: 15 }}>
+            <label style={{ display: "grid", gap: 6, fontSize: 13, fontWeight: 600 }}>
+              Username
+              <input
+                placeholder="Enter your username"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                required
+                autoFocus
+                autoComplete="username"
+              />
+            </label>
+
+            <label style={{ display: "grid", gap: 6, fontSize: 13, fontWeight: 600 }}>
+              Password
+              <div style={{ display: "flex", alignItems: "center", border: "1px solid #D1D5DB", borderRadius: 8, background: "#fff", paddingRight: 6 }}>
+                <input
+                  type={showPassword ? "text" : "password"}
+                  placeholder="Enter your password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  onKeyUp={checkCaps}
+                  required
+                  autoComplete="current-password"
+                  style={{ border: "none", boxShadow: "none", flex: 1 }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((s) => !s)}
+                  style={{ border: "none", background: "transparent", padding: 4 }}
+                  aria-label="Toggle password visibility"
+                >
+                  {showPassword ? <EyeOff size={16} color="#6B7280" /> : <Eye size={16} color="#6B7280" />}
+                </button>
+              </div>
+              {capsLockOn && (
+                <span style={{ fontSize: 11, color: "#E67E22", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  <TriangleAlert size={12} /> Caps Lock is ON
+                </span>
+              )}
+            </label>
+
+            <button
+              type="submit"
+              disabled={submitting}
+              style={{
+                padding: "11px 16px",
+                background: "#1A73E8",
+                color: "#fff",
+                border: "none",
+                fontWeight: 600,
+                display: "inline-flex",
+                justifyContent: "center",
+                alignItems: "center",
+                gap: 8,
+              }}
+            >
+              <LogIn size={16} /> {submitting ? "Verifying..." : "Sign In"}
+            </button>
+          </form>
+
+          <div style={{ marginTop: 20, paddingTop: 14, borderTop: "1px solid #E5E7EB", display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 11, color: "#6B7280" }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+              <ShieldCheck size={14} color="#1E8449" /> HttpOnly Session & 5-Attempt Lockout
+            </span>
+            <span>See README.md for credentials</span>
+          </div>
         </div>
       </div>
     </div>

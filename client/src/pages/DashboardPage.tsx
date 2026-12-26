@@ -135,8 +135,8 @@ export default function DashboardPage({
           <EduOfficialCrest size={52} />
           <div>
             <div style={{ fontSize: 11, color: "#F1C40F", fontWeight: 700, letterSpacing: "0.06em" }}>
-              ETHIOPIAN DEFENCE UNIVERSITY • LOGISTICS & PROCUREMENT
-            </div>
+                  EDU INVENTORY AND PROCUREMENT MANAGEMENT SYSTEM • BISHOFTU
+              </div>
             <div style={{ fontSize: 22, fontWeight: 700, marginTop: 2 }}>
               Welcome, {user?.fullName}
             </div>

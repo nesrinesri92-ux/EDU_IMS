@@ -39,6 +39,7 @@ export interface UserProfile {
   phone: string | null;
   jobTitle: string | null;
   avatarUrl: string | null;
+  lastLoginAt?: string | null;
   role: Role;
   college: CollegeSummary | null;
   department: { id: string; code: string; name: string } | null;

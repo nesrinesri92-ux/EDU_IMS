@@ -64,7 +64,7 @@ function Workspace() {
   const [globalSearch, setGlobalSearch] = useState("");
   const [allNotifications, setAllNotifications] = useState<AppNotification[]>([]);
   const [bellOpen, setBellOpen] = useState(false);
-  const [universityName, setUniversityName] = useState("Ethiopian Defence Univ.");
+  const [universityName, setUniversityName] = useState("EDU Inventory & Procurement");
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -186,7 +186,7 @@ function Workspace() {
   ];
 
   const activeIdx = Math.max(0, navItems.findIndex((n) => n.id === tab));
-
+ 
   return (
     <div style={{ display: "flex", minHeight: "100vh" }}>
       <aside
@@ -197,7 +197,7 @@ function Workspace() {
           display: "flex",
           flexDirection: "column",
         }}
-      >
+      >  
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 18 }}>
           {logoUrl ? (
             <img
@@ -209,12 +209,14 @@ function Workspace() {
           ) : (
             <span style={{ flexShrink: 0 }}><EduOfficialCrest size={38} /></span>
           )}
-          {!sidebarCollapsed && (
-            <div style={{ overflow: "hidden" }}>
-              <div style={{ fontSize: 10, color: "#F1C40F", fontWeight: 700, letterSpacing: "0.05em" }}>EDU • BISHOFTU</div>
-              <h2 style={{ fontSize: 14, margin: 0, color: "#fff", whiteSpace: "nowrap" }}>{universityName}</h2>
-            </div>
-          )}
+         {!sidebarCollapsed && (
+         <div style={{ overflow: "hidden" }}>
+           <div style={{ fontSize: 10, color: "#F1C40F", fontWeight: 700, letterSpacing: "0.05em" }}>Ethiopia Defense University</div>
+           <h2 style={{ fontSize: 13, margin: 0, color: "#fff", lineHeight: 1.25 }}>
+             {universityName}
+           </h2>
+         </div>
+       )}
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 18, padding: "8px", background: "#162638", borderRadius: 8 }}>
@@ -277,7 +279,7 @@ function Workspace() {
             gap: 12,
             color: "#FFFFFF",
           }}
-        >
+         >
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <button
               onClick={() => setSidebarCollapsed((c) => !c)}
@@ -294,7 +296,7 @@ function Workspace() {
                 ? `${user.college?.code} • ${user.department.name}`
                 : user.college
                 ? user.college.name
-                : "Ethiopian Defence University • Central Command"}
+                : "EDU Inventory and Procurement Management System"}
             </strong>
 
             {canSeeRequests && (
