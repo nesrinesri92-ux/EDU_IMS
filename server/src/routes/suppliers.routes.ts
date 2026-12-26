@@ -5,11 +5,7 @@ import { prisma } from "../lib/prisma.js";
 import { AppError } from "../lib/errors.js";
 import { recordAudit } from "../lib/audit.js";
 import { requireAuth, requireRoles } from "../middleware/auth.middleware.js";
-import {
-  cancelOrRejectPurchaseOrder,
-  supplierConfirmAvailability,
-  supplierReportPaymentMissing,
-} from "../services/procurement.service.js";
+import { cancelOrRejectPurchaseOrder } from "../services/procurement.service.js";
 
 const router = Router();
 router.use(requireAuth);
@@ -106,16 +102,15 @@ router.get("/portal/orders", requireRoles(Role.SUPPLIER), async (req, res, next)
     }
 
     const visibleStatuses: PurchaseOrderStatus[] = [
-   PurchaseOrderStatus.PENDING_SUPPLIER_CHECK,
-   PurchaseOrderStatus.PENDING_FINANCE,
-   PurchaseOrderStatus.FUNDS_TRANSFERRED,
-   PurchaseOrderStatus.ORDERED,
-   PurchaseOrderStatus.SUPPLIER_DELIVERED,
-   PurchaseOrderStatus.PARTIALLY_RECEIVED,
-   PurchaseOrderStatus.RECEIVED,
-   PurchaseOrderStatus.SUPPLIER_REJECTED,
-   PurchaseOrderStatus.CANCELLED,
- ];
+      PurchaseOrderStatus.PENDING_SUPPLIER_CHECK,
+      PurchaseOrderStatus.ORDERED,
+      PurchaseOrderStatus.DELIVERY_REQUESTED,
+      PurchaseOrderStatus.SUPPLIER_DELIVERED,
+      PurchaseOrderStatus.PARTIALLY_RECEIVED,
+      PurchaseOrderStatus.RECEIVED,
+      PurchaseOrderStatus.SUPPLIER_REJECTED,
+      PurchaseOrderStatus.CANCELLED,
+    ];
 
     const orders = await prisma.purchaseOrder.findMany({
       where: {
@@ -156,30 +151,6 @@ router.get("/portal/orders", requireRoles(Role.SUPPLIER), async (req, res, next)
 });
 
 router.post(
-  "/portal/orders/:id/unpaid",
-  requireRoles(Role.SUPPLIER),
-  async (req, res, next) => {
-    try {
-      const poId = String(req.params.id);
-      const { note } = z
-        .object({ note: z.string().trim().min(3, "Please explain what is missing").max(300) })
-        .parse(req.body);
-      const po = await prisma.purchaseOrder.findUnique({ where: { id: poId } });
-      if (!po || po.supplierId !== req.user!.supplierId) {
-        throw new AppError(404, "Purchase Order not found for your supplier account.");
-      }
-      const order = await supplierReportPaymentMissing({
-        poId,
-        actorId: req.user!.id,
-        note,
-      });
-      res.json({ order });
-    } catch (err) {
-      next(err);
-    }
-  }
-);
-router.post(
   "/portal/orders/:id/confirm-available",
   requireRoles(Role.SUPPLIER),
   async (req, res, next) => {
@@ -200,13 +171,13 @@ router.post(
       const updated = await prisma.purchaseOrder.update({
         where: { id: po.id },
         data: {
-          status: PurchaseOrderStatus.PENDING_FINANCE,
+          status: PurchaseOrderStatus.ORDERED,
           supplierAcknowledgedAt: new Date(),
-          supplierDispatchNote: note || "Available in supplier stock — requesting Finance payment.",
+          supplierDispatchNote: note || "Item available — order confirmed for delivery (payment on arrival).",
           messages: {
             create: {
               senderId: req.user!.id,
-              message: `CONFIRMED AVAILABLE: ${note || "Item is in our stock. Please ask Finance to send payment."}`,
+              message: `CONFIRMED AVAILABLE & ACCEPTED: ${note || "Item is available and will be delivered to Central Store."}`,
             },
           },
         },
@@ -214,7 +185,7 @@ router.post(
 
       await recordAudit({
         actorId: req.user!.id,
-        action: "SUPPLIER_CONFIRMED_AVAILABILITY",
+        action: "SUPPLIER_CONFIRMED_AVAILABILITY_AND_ORDERED",
         entityType: "PurchaseOrder",
         entityId: po.id,
         details: { poNumber: po.poNumber },
@@ -226,6 +197,7 @@ router.post(
     }
   }
 );
+
 router.post(
   "/portal/orders/:id/acknowledge",
   requireRoles(Role.SUPPLIER),
@@ -243,9 +215,6 @@ router.post(
       if (!po || po.supplierId !== req.user!.supplierId) {
         throw new AppError(404, "Purchase Order not found for your supplier account.");
       }
-      if (po.status !== "ORDERED" && po.status !== "PARTIALLY_RECEIVED") {
-        throw new AppError(409, `Cannot acknowledge a PO with status ${po.status}.`);
-      }
 
       const updated = await prisma.purchaseOrder.update({
         where: { id: po.id },
@@ -256,18 +225,10 @@ router.post(
           messages: {
             create: {
               senderId: req.user!.id,
-              message: `Order available & acknowledged. Expected delivery: ${expectedDeliveryDate}. Note: ${dispatchNote}`,
+              message: `Delivery ETA updated: ${expectedDeliveryDate}. Note: ${dispatchNote}`,
             },
           },
         },
-      });
-
-      await recordAudit({
-        actorId: req.user!.id,
-        action: "PO_ACKNOWLEDGED_BY_SUPPLIER",
-        entityType: "PurchaseOrder",
-        entityId: po.id,
-        details: { poNumber: po.poNumber, expectedDeliveryDate },
       });
 
       res.json({ order: updated });
@@ -290,16 +251,13 @@ router.post(
             .trim()
             .min(3)
             .max(300)
-            .default("Payment has not reached our account yet — please send payment."),
+            .default("Goods delivered to Store — requesting payment."),
         })
         .parse(req.body ?? {});
 
       const po = await prisma.purchaseOrder.findUnique({ where: { id: poId } });
       if (!po || po.supplierId !== req.user!.supplierId) {
         throw new AppError(404, "Purchase Order not found for your supplier account.");
-      }
-      if (po.status !== "ORDERED" && po.status !== "PARTIALLY_RECEIVED") {
-        throw new AppError(409, `Cannot request payment for PO with status ${po.status}.`);
       }
 
       const updated = await prisma.purchaseOrder.update({
@@ -310,7 +268,7 @@ router.post(
           messages: {
             create: {
               senderId: req.user!.id,
-              message: `PAYMENT NOT IN BOX / REQUEST PAYMENT: ${note}`,
+              message: `PAYMENT REQUESTED BY SUPPLIER: ${note}`,
             },
           },
         },
@@ -369,7 +327,7 @@ router.post(
     }
   }
 );
-data:
+
 router.post(
   "/portal/orders/:id/dispatch",
   requireRoles(Role.SUPPLIER),
@@ -393,36 +351,28 @@ router.post(
       if (
         po.status !== "ORDERED" &&
         po.status !== "DELIVERY_REQUESTED" &&
-        po.status !=="SUPPLIER_DELIVERED"&&
         po.status !== "PARTIALLY_RECEIVED"
       ) {
         throw new AppError(409, `Cannot dispatch order with status ${po.status}.`);
       }
 
-      const carVehicleAndPlate = `${input.vehicleType} - ${input.vehiclePlate}`;
-
       const updated = await prisma.purchaseOrder.update({
         where: { id: po.id },
         data: {
-         
           status: PurchaseOrderStatus.SUPPLIER_DELIVERED,
           supplierDispatchedAt: new Date(),
           deliveryVehicleType: input.vehicleType,
-          deliveryVehiclePlate: carVehicleAndPlate,
+          deliveryVehiclePlate: input.vehiclePlate,
           deliveryDriverName: input.driverName,
           deliveryDriverPhone: input.driverPhone,
           deliveryExtraInfo: input.extraInfo || null,
           supplierDispatchNote: input.extraInfo || po.supplierDispatchNote,
-           
- 
           messages: {
             create: {
               senderId: req.user!.id,
               message: `Goods dispatched by ${input.vehicleType} (Plate: ${input.vehiclePlate}) | Driver: ${input.driverName} (${input.driverPhone}). ${input.extraInfo ? `Info: ${input.extraInfo}` : ""}`.trim(),
             },
-            
           },
-          
         },
       });
 
@@ -440,8 +390,6 @@ router.post(
     }
   }
 );
-
-// ==================== ORDER COMMUNICATION MESSAGES ====================
 
 router.get("/orders/:id/messages", async (req, res, next) => {
   try {

@@ -4,16 +4,15 @@ import { PurchaseOrderStatus, Role } from "../generated/prisma/client.js";
 import { prisma } from "../lib/prisma.js";
 import { recordAudit } from "../lib/audit.js";
 import { requireAuth, requireRoles } from "../middleware/auth.middleware.js";
- 
 import {
+  adminDecidePoPayment,
   cancelOrRejectPurchaseOrder,
   createPurchaseOrder,
   getProcurementShortages,
-  markPurchaseOrderOrdered,
+  paySupplierAfterDelivery,
   receivePurchaseOrderGoods,
+  requestPaymentAfterStoreReceipt,
   transferFundsByFinance,
-  adminDecidePoPayment,
- requestAdminPoPaymentApproval,
 } from "../services/procurement.service.js";
 
 const router = Router();
@@ -40,38 +39,30 @@ router.get(
     }
   }
 );
-const storeVisibleStatuses: PurchaseOrderStatus[] = [
-      PurchaseOrderStatus.ORDERED,
-      PurchaseOrderStatus.DELIVERY_REQUESTED,
-      PurchaseOrderStatus.SUPPLIER_DELIVERED,
-      PurchaseOrderStatus.PARTIALLY_RECEIVED,
-      PurchaseOrderStatus.RECEIVED,
-    ];
+
 router.get("/orders", async (req, res, next) => {
   try {
-    const isStorekeeper = req.user!.role === Role.STORE_KEEPER;
-    const storeStatuses: PurchaseOrderStatus[] = [
+    const isStoreKeeper = req.user!.role === Role.STORE_KEEPER;
+
+    const storeVisibleStatuses: PurchaseOrderStatus[] = [
       PurchaseOrderStatus.ORDERED,
       PurchaseOrderStatus.DELIVERY_REQUESTED,
       PurchaseOrderStatus.SUPPLIER_DELIVERED,
       PurchaseOrderStatus.PARTIALLY_RECEIVED,
       PurchaseOrderStatus.RECEIVED,
-      
-
     ];
- 
+
     const orders = await prisma.purchaseOrder.findMany({
-      where: isStorekeeper ? { status: { in: storeStatuses } } : undefined,
+      where: isStoreKeeper ? { status: { in: storeVisibleStatuses } } : undefined,
       orderBy: { createdAt: "desc" },
       take: 100,
       include: {
-        procurementVerifiedReceiptBy: { select: { fullName: true } },
         supplier: { select: { id: true, name: true, phone: true, cityRegion: true } },
         createdBy: { select: { username: true, fullName: true } },
         financeTransferredBy: { select: { fullName: true } },
+        procurementVerifiedReceiptBy: { select: { fullName: true } },
         lines: {
           include: {
-
             item: { select: { id: true, sku: true, name: true, type: true, unit: true } },
             requestLine: {
               select: {
@@ -90,11 +81,15 @@ router.get("/orders", async (req, res, next) => {
 
     const mapped = orders.map((o) => ({
       ...o,
-      totalCost: isStorekeeper ? 0 : Number(o.totalCost),
-      financeTransferRef: isStorekeeper ? null : o.financeTransferRef,
+      totalCost: isStoreKeeper ? 0 : Number(o.totalCost),
+      financeTransferRef: isStoreKeeper ? null : o.financeTransferRef,
+      financeTransferredAt: isStoreKeeper ? null : o.financeTransferredAt,
+      financeTransferredBy: isStoreKeeper ? null : o.financeTransferredBy,
+      paymentVerifiedAt: isStoreKeeper ? null : o.paymentVerifiedAt,
+      paymentIssueNote: isStoreKeeper ? null : o.paymentIssueNote,
       lines: o.lines.map((l) => ({
         ...l,
-        unitCost: isStorekeeper ? 0 : Number(l.unitCost),
+        unitCost: isStoreKeeper ? 0 : Number(l.unitCost),
       })),
     }));
 
@@ -105,7 +100,6 @@ router.get("/orders", async (req, res, next) => {
 });
 
 const createPoSchema = z.object({
-  askSupplierFirst: z.boolean().default(false),
   supplierId: z.string().min(1),
   expectedDate: z.string().optional(),
   notes: z.string().trim().max(300).optional(),
@@ -121,8 +115,8 @@ const createPoSchema = z.object({
     )
     .min(1),
 });
- 
-router.post("/orders", requireRoles(Role.ADMIN, Role.PROCUREMENT), async (req, res, next) => {
+
+router.post("/orders", requireRoles(Role.PROCUREMENT), async (req, res, next) => {
   try {
     const input = createPoSchema.parse(req.body);
     const po = await createPurchaseOrder({
@@ -143,6 +137,26 @@ router.post("/orders", requireRoles(Role.ADMIN, Role.PROCUREMENT), async (req, r
     next(err);
   }
 });
+
+router.post(
+  "/orders/:id/ask-admin-payment",
+  requireRoles(Role.PROCUREMENT),
+  async (req, res, next) => {
+    try {
+      const order = await requestPaymentAfterStoreReceipt(String(req.params.id), req.user!.id);
+      await recordAudit({
+        actorId: req.user!.id,
+        action: "PROCUREMENT_REQUESTED_PAYMENT_AFTER_RECEIPT",
+        entityType: "PurchaseOrder",
+        entityId: order.id,
+        details: { poNumber: order.poNumber },
+      });
+      res.json({ order });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 router.post(
   "/orders/:id/finance-transfer",
@@ -179,20 +193,26 @@ router.post(
 );
 
 router.post(
-  "/orders/:id/mark-ordered",
-  requireRoles(Role.PROCUREMENT),
+  "/orders/:id/admin-approve-payment",
+  requireRoles(Role.ADMIN),
   async (req, res, next) => {
     try {
-      const order = await markPurchaseOrderOrdered(String(req.params.id), req.user!.id);
-
+      const { approve, reason } = z
+        .object({ approve: z.boolean(), reason: z.string().trim().max(300).optional() })
+        .parse(req.body);
+      const order = await adminDecidePoPayment(
+        String(req.params.id),
+        req.user!.id,
+        approve,
+        reason
+      );
       await recordAudit({
         actorId: req.user!.id,
-        action: "PO_PLACED_WITH_SUPPLIER",
+        action: approve ? "ADMIN_APPROVED_PO_PAYMENT" : "ADMIN_REJECTED_PO_PAYMENT",
         entityType: "PurchaseOrder",
         entityId: order.id,
-        details: { poNumber: order.poNumber },
+        details: { poNumber: order.poNumber, reason },
       });
-
       res.json({ order });
     } catch (err) {
       next(err);
@@ -201,61 +221,19 @@ router.post(
 );
 
 router.post(
-  "/orders/:id/verify-payment",
-  requireRoles(Role.ADMIN, Role.PROCUREMENT),
+  "/orders/:id/pay-supplier",
+  requireRoles(Role.PROCUREMENT),
   async (req, res, next) => {
     try {
-      const poId = String(req.params.id);
-      const { paidConfirmed, note } = z
-        .object({
-          paidConfirmed: z.boolean(),
-          note: z.string().trim().max(300).optional(),
-        })
-        .parse(req.body);
-
-      const po = await prisma.purchaseOrder.findUnique({
-        where: { id: poId },
-        include: { supplier: true },
-      });
-      if (!po) {
-        return res.status(404).json({ error: "Purchase Order not found." });
-      }
-
-      const updated = await prisma.purchaseOrder.update({
-        where: { id: po.id },
-        data: paidConfirmed
-          ? {
-              paymentVerifiedAt: new Date(),
-              paymentIssueNote: null,
-              supplierPaymentRequestedAt: null,
-              messages: {
-                create: {
-                  senderId: req.user!.id,
-                  message: `Payment confirmed with ${po.supplier.name}. Please deliver the order. ${note || ""}`.trim(),
-                },
-              },
-            }
-          : {
-              paymentVerifiedAt: null,
-              paymentIssueNote: note || "Supplier reports payment not received yet.",
-              messages: {
-                create: {
-                  senderId: req.user!.id,
-                  message: `PAYMENT NOT RECEIVED by ${po.supplier.name}. Finance: please verify/send transfer. ${note || ""}`.trim(),
-                },
-              },
-            },
-      });
-
+      const order = await paySupplierAfterDelivery(String(req.params.id), req.user!.id);
       await recordAudit({
         actorId: req.user!.id,
-        action: paidConfirmed ? "PO_PAYMENT_CONFIRMED" : "PO_PAYMENT_NOT_RECEIVED",
+        action: "PROCUREMENT_PAID_SUPPLIER_AFTER_DELIVERY",
         entityType: "PurchaseOrder",
-        entityId: po.id,
-        details: { poNumber: po.poNumber, paidConfirmed, note },
+        entityId: order.id,
+        details: { poNumber: order.poNumber },
       });
-
-      res.json({ order: updated });
+      res.json({ order });
     } catch (err) {
       next(err);
     }
@@ -264,7 +242,7 @@ router.post(
 
 router.post(
   "/orders/:id/cancel",
-  requireRoles(Role.ADMIN, Role.PROCUREMENT),
+  requireRoles(Role.PROCUREMENT),
   async (req, res, next) => {
     try {
       const order = await cancelOrRejectPurchaseOrder({
@@ -286,7 +264,7 @@ router.post(
     }
   }
 );
- 
+
 const receiveSchema = z.object({
   notes: z.string().trim().max(300).optional(),
   lines: z
@@ -310,7 +288,7 @@ const receiveSchema = z.object({
 
 router.post(
   "/orders/:id/receive",
-  requireRoles(Role.ADMIN, Role.STORE_KEEPER),
+  requireRoles(Role.STORE_KEEPER),
   async (req, res, next) => {
     try {
       const input = receiveSchema.parse(req.body);
@@ -339,94 +317,5 @@ router.post(
     }
   }
 );
-router.post(
-  "/orders/:id/verify-store-receipt",
-  requireRoles(Role.PROCUREMENT),
-  async (req, res, next) => {
-    try {
-      const poId = String(req.params.id);
-      const po = await prisma.purchaseOrder.findUnique({
-        where: { id: poId },
-        include: { receipts: true },
-      });
-      if (!po) return res.status(404).json({ error: "Purchase Order not found." });
-      if (po.receipts.length === 0) {
-        return res.status(409).json({ error: "Storekeeper has not recorded any delivery receipt yet." });
-      }
 
-      const updated = await prisma.purchaseOrder.update({
-        where: { id: po.id },
-        data: {
-          procurementVerifiedReceiptAt: new Date(),
-          procurementVerifiedReceiptById: req.user!.id,
-          messages: {
-            create: {
-              senderId: req.user!.id,
-              message: `Procurement verified Storekeeper received goods (${po.receipts[0].receiptNumber}).`,
-            },
-          },
-        },
-      });
-
-      await recordAudit({
-        actorId: req.user!.id,
-        action: "PROCUREMENT_VERIFIED_STORE_RECEIPT",
-        entityType: "PurchaseOrder",
-        entityId: po.id,
-        details: { poNumber: po.poNumber },
-      });
-
-      res.json({ order: updated });
-    } catch (err) {
-      next(err);
-    }
-  }
-);
-router.post(
-  "/orders/:id/ask-admin-payment",
-  requireRoles(Role.PROCUREMENT),
-  async (req, res, next) => {
-    try {
-      const order = await requestAdminPoPaymentApproval(String(req.params.id), req.user!.id);
-      await recordAudit({
-        actorId: req.user!.id,
-        action: "PROCUREMENT_ASKED_ADMIN_PO_PAYMENT",
-        entityType: "PurchaseOrder",
-        entityId: order.id,
-        details: { poNumber: order.poNumber },
-      });
-      res.json({ order });
-    } catch (err) {
-      next(err);
-    }
-  }
-);
-
-router.post(
-  "/orders/:id/admin-approve-payment",
-  requireRoles(Role.ADMIN),
-  async (req, res, next) => {
-    try {
-      const { approve, reason } = z
-        .object({ approve: z.boolean(), reason: z.string().trim().max(300).optional() })
-        .parse(req.body);
-      const order = await adminDecidePoPayment(
-        String(req.params.id),
-        req.user!.id,
-        approve,
-        reason
-      );
-      await recordAudit({
-        actorId: req.user!.id,
-        action: approve ? "ADMIN_APPROVED_PO_PAYMENT" : "ADMIN_REJECTED_PO_PAYMENT",
-        entityType: "PurchaseOrder",
-        entityId: order.id,
-        details: { poNumber: order.poNumber, reason },
-      });
-      res.json({ order });
-    } catch (err) {
-      next(err);
-    }
-  }
-);
 export default router;

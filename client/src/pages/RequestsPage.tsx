@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Check, X, RotateCcw, Send, PackageCheck, Clock, Search, TriangleAlert } from "lucide-react";
+import { Check, X, RotateCcw, Send, PackageCheck, Clock, Search, TriangleAlert, Plus } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
@@ -69,11 +69,13 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
   const [selectedReq, setSelectedReq] = useState<RequestRecord | null>(null);
   const [selectedAssetsByLine, setSelectedAssetsByLine] = useState<Record<string, string[]>>({});
   const [onlyMyAction, setOnlyMyAction] = useState(false);
-  const [viewMode, setViewMode] = useState<"cards" | "table">("cards");
+  const [sortOrder, setSortOrder] = useState<"desc" | "asc">("desc");
   const [searchFilter, setSearchFilter] = useState(externalSearch);
   const [updatedRowId, setUpdatedRowId] = useState<string | null>(null);
   const [shortageModalReq, setShortageModalReq] = useState<RequestRecord | null>(null);
 
+  // Create / Edit Request Popup Modal
+  const [showRequestModal, setShowRequestModal] = useState(false);
   const [editingRequestId, setEditingRequestId] = useState<string | null>(null);
   const [itemSearch, setItemSearch] = useState("");
   const [purpose, setPurpose] = useState("");
@@ -165,6 +167,16 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
     });
   };
 
+  const openNewRequestPopup = () => {
+    setEditingRequestId(null);
+    setPurpose("");
+    setNecessityJustification("");
+    setPriority("NORMAL");
+    setNeededByDate("");
+    setDraftLines([]);
+    setShowRequestModal(true);
+  };
+
   const submitRequestForm = async (e: FormEvent) => {
     e.preventDefault();
     try {
@@ -184,11 +196,10 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
         await apiFetch("/api/requests", { method: "POST", body: JSON.stringify(payload) });
         toast.success(user?.role === "DEPT_HEAD" ? "Submitted directly to College Approver." : "Submitted to Department Head.");
       }
+      setShowRequestModal(false);
       setEditingRequestId(null);
       setPurpose("");
       setNecessityJustification("");
-      setPriority("NORMAL");
-      setNeededByDate("");
       setDraftLines([]);
       await loadAll();
     } catch (error) {
@@ -219,7 +230,7 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
       toast.error(error instanceof Error ? error.message : "Action failed");
     }
   };
- 
+
   const handleStoreFulfill = async (reqId: string) => {
     try {
       await apiFetch(`/api/requests/${reqId}/store-process`, {
@@ -235,7 +246,7 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Fulfillment failed");
     }
-  }; 
+  };
 
   const handlePaymentDriver = async (reqId: string) => {
     const res = await modal.prompt({
@@ -363,7 +374,7 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
 
         {isStore && ["APPROVED_FOR_STORE", "PARTIALLY_ISSUED", "READY_FOR_ISSUE"].includes(r.status) && (
           <button
-           onClick={() => {
+            onClick={() => {
               if (hasShortage) {
                 setShortageModalReq(r);
               } else if (needsSerialPick) {
@@ -422,6 +433,7 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
               setPriority(r.priority);
               setNeededByDate(r.neededByDate ? r.neededByDate.slice(0, 10) : "");
               setDraftLines(r.lines.map((l) => ({ itemId: l.itemId, quantityRequested: l.quantityRequested })));
+              setShowRequestModal(true);
             }}
             style={{ whiteSpace: "nowrap", background: "#1A73E8", color: "#fff", border: "none" }}
           >
@@ -441,13 +453,13 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
           )}
 
         <button onClick={() => setSelectedReq(r)} style={{ whiteSpace: "nowrap" }}>
-          Inspect  
+          Inspect & Timeline
         </button>
       </div>
     );
   };
 
-  if (loading) return <ShimmerLoader rows={4} />;
+  if (loading) return <ShimmerLoader rows={5} />;
 
   const visibleRequests = requests
     .filter((r) => (onlyMyAction ? needsMyAction(r) : true))
@@ -460,6 +472,11 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
         r.requester.fullName.toLowerCase().includes(q) ||
         r.lines.some((l) => l.item.name.toLowerCase().includes(q))
       );
+    })
+    .sort((a, b) => {
+      const tA = new Date(a.submittedAt).getTime();
+      const tB = new Date(b.submittedAt).getTime();
+      return sortOrder === "desc" ? tB - tA : tA - tB;
     });
 
   const actionCount = requests.filter(needsMyAction).length;
@@ -494,148 +511,138 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
           </div>
           {searchFilter && <button onClick={() => setSearchFilter("")} style={{ fontSize: 12 }}>Clear</button>}
 
+          <select value={sortOrder} onChange={(e) => setSortOrder(e.target.value as "desc" | "asc")} title="Sort by Date & Time">
+            <option value="desc">Newest First (Date & Time ↓)</option>
+            <option value="asc">Oldest First (Date & Time ↑)</option>
+          </select>
+
           <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, cursor: "pointer", background: "#EFF6FF", padding: "6px 10px", borderRadius: 8 }}>
             <input type="checkbox" checked={onlyMyAction} onChange={(e) => setOnlyMyAction(e.target.checked)} />
             My Queue ({actionCount})
           </label>
 
-          <button onClick={() => setViewMode(viewMode === "cards" ? "table" : "cards")}>
-            {viewMode === "cards" ? "Table View" : "Card View"}
-          </button>
+          {canCreate && (
+            <button
+              onClick={openNewRequestPopup}
+              style={{ background: "#1A73E8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 6 }}
+            >
+              <Plus size={16} /> New Request
+            </button>
+          )}
         </div>
       </div>
 
-      {(canCreate || editingRequestId) && (
-        <form onSubmit={submitRequestForm} style={{ background: "#F9FAFB", border: "1px solid #E5E7EB", borderRadius: 10, padding: 16, marginBottom: 22 }}>
-          <div style={{ fontWeight: 600, marginBottom: 10 }}>
-            {editingRequestId ? "Edit & Resubmit Returned Request" : "New Material Request"}
-          </div>
+      {/* ONLY TABLE VIEW */}
+      <table>
+        <thead>
+          <tr>
+            <th>Request # & Date</th>
+            <th>Priority</th>
+            <th>Requester / Dept</th>
+            <th>Requested Items & Purpose</th>
+            <th>Est. Cost</th>
+            <th>Status</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {visibleRequests.map((r) => (
+            <tr key={r.id} className={updatedRowId === r.id ? "row-updated" : undefined}>
+              <td>
+                <code className="mono-id">{r.requestNumber}</code>
+                <div style={{ fontSize: 11, color: "#6B7280", fontFamily: "var(--font-mono)", marginTop: 3 }}>
+                  {new Date(r.submittedAt).toLocaleString()}
+                </div>
+              </td>
+              <td><StatusBadge status={r.priority} /></td>
+              <td>
+                {r.requester.fullName}
+                <div style={{ fontSize: 12, color: "#6B7280" }}>{r.college.code} / {r.department.name}</div>
+              </td>
+              <td>
+                <div style={{ fontWeight: 600 }}>
+                  {r.lines.map((l) => `${l.item.name} × ${l.quantityRequested} ${l.item.unit}`).join(", ")}
+                </div>
+                <div style={{ fontSize: 12, color: "#4F5B67", marginTop: 2 }}>{r.purpose}</div>
+              </td>
+              <td className="tabular-num" style={{ whiteSpace: "nowrap" }}>{r.totalEstimatedCost.toLocaleString()} ETB</td>
+              <td><StatusBadge status={r.status} /></td>
+              <td>{renderQuickButtons(r)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
 
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
-            <input placeholder="Search product..." value={itemSearch} onChange={(e) => setItemSearch(e.target.value)} style={{ width: 155 }} />
-            <select value={pickItemId} onChange={(e) => setPickItemId(e.target.value)} style={{ minWidth: 230, flex: 1 }}>
-              {filteredItems.length === 0 && <option value="">-- No matching item --</option>}
-              {filteredItems.map((i) => (
-                <option key={i.id} value={i.id}>
-                  [{i.type}] {i.name} — Stock: {i.currentStock} ({i.estimatedUnitCost} ETB)
-                </option>
-              ))}
-            </select>
-            <input type="number" min={1} value={pickQty} onChange={(e) => setPickQty(e.target.value)} style={{ width: 75 }} />
-            <button type="button" onClick={addDraftLine}>+ Add Item</button>
-            <select value={priority} onChange={(e) => setPriority(e.target.value as "LOW" | "NORMAL" | "URGENT")}>
-              <option value="LOW">Low</option>
-              <option value="NORMAL">Normal</option>
-              <option value="URGENT">URGENT</option>
-            </select>
-            <input type="date" value={neededByDate} onChange={(e) => setNeededByDate(e.target.value)} />
-          </div>
+      {/* Create / Edit Request Popup Modal */}
+      {showRequestModal && (
+        <AppModal
+          title={editingRequestId ? "Edit & Resubmit Request" : "Submit New Material Request"}
+          subtitle="Search catalog, add items, and provide necessity justification"
+          accent="#1A73E8"
+          onClose={() => setShowRequestModal(false)}
+        >
+          <form onSubmit={submitRequestForm} style={{ display: "grid", gap: 12 }}>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <input placeholder="Search product..." value={itemSearch} onChange={(e) => setItemSearch(e.target.value)} style={{ width: 150 }} />
+              <select value={pickItemId} onChange={(e) => setPickItemId(e.target.value)} style={{ minWidth: 220, flex: 1 }}>
+                {filteredItems.length === 0 && <option value="">-- No matching item --</option>}
+                {filteredItems.map((i) => (
+                  <option key={i.id} value={i.id}>
+                    [{i.type}] {i.name} — Stock: {i.currentStock} ({i.estimatedUnitCost} ETB)
+                  </option>
+                ))}
+              </select>
+              <input type="number" min={1} value={pickQty} onChange={(e) => setPickQty(e.target.value)} style={{ width: 75 }} />
+              <button type="button" onClick={addDraftLine}>+ Add</button>
+            </div>
 
-          {draftLines.length > 0 && (
-            <ul style={{ margin: "8px 0 12px", paddingLeft: 20, fontSize: 13 }}>
-              {draftLines.map((dl) => {
-                const it = items.find((i) => i.id === dl.itemId);
-                return (
-                  <li key={dl.itemId}>
-                    <strong>{it?.name}</strong> × {dl.quantityRequested} {it?.unit}{" "}
-                    <button type="button" onClick={() => setDraftLines((prev) => prev.filter((x) => x.itemId !== dl.itemId))} style={{ marginLeft: 8, fontSize: 11, padding: "2px 8px" }}>
-                      Remove
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+            {draftLines.length > 0 && (
+              <ul style={{ margin: 0, paddingLeft: 20, fontSize: 13 }}>
+                {draftLines.map((dl) => {
+                  const it = items.find((i) => i.id === dl.itemId);
+                  return (
+                    <li key={dl.itemId}>
+                      <strong>{it?.name}</strong> × {dl.quantityRequested} {it?.unit}{" "}
+                      <button type="button" onClick={() => setDraftLines((prev) => prev.filter((x) => x.itemId !== dl.itemId))} style={{ marginLeft: 8, fontSize: 11, padding: "2px 8px" }}>
+                        Remove
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
 
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 8, marginBottom: 10 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <label style={{ display: "grid", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                Priority
+                <select value={priority} onChange={(e) => setPriority(e.target.value as "LOW" | "NORMAL" | "URGENT")}>
+                  <option value="LOW">Low</option>
+                  <option value="NORMAL">Normal</option>
+                  <option value="URGENT">URGENT</option>
+                </select>
+              </label>
+              <label style={{ display: "grid", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                Needed By Date (optional)
+                <input type="date" value={neededByDate} onChange={(e) => setNeededByDate(e.target.value)} />
+              </label>
+            </div>
+
             <textarea rows={2} placeholder="Purpose (min 5 chars)" value={purpose} onChange={(e) => setPurpose(e.target.value)} required minLength={5} />
             <textarea rows={2} placeholder="Necessity Justification (min 5 chars)" value={necessityJustification} onChange={(e) => setNecessityJustification(e.target.value)} required minLength={5} />
-          </div>
 
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
             <label style={{ fontSize: 13, display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
               <input type="checkbox" checked={remindWhenAvailable} onChange={(e) => setRemindWhenAvailable(e.target.checked)} />
               Remind me when available if out of stock
             </label>
-            <button type="submit" disabled={draftLines.length === 0} style={{ background: "#1A73E8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <Send size={15} /> {editingRequestId ? "Resubmit" : "Submit Request"}
-            </button>
-          </div>
-        </form>
-      )}
 
-      {viewMode === "cards" ? (
-        <div style={{ display: "grid", gap: 12 }}>
-          {visibleRequests.map((r, idx) => (
-            <div
-              key={r.id}
-              className={`hover-card ${updatedRowId === r.id ? "row-updated" : ""}`}
-              style={{
-                background: "#fff",
-                border: "1px solid #E5E7EB",
-                borderRadius: 12,
-                padding: 16,
-                boxShadow: "0 2px 6px rgba(13, 27, 42, 0.05)",
-                animation: "rowSlideIn 180ms ease-out both",
-                animationDelay: `${Math.min(idx, 10) * 20}ms`,
-              }}
-            >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
-                <div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                    <code className="mono-id" style={{ fontWeight: 700 }}>{r.requestNumber}</code>
-                    <StatusBadge status={r.priority} />
-                    <span style={{ fontSize: 12, color: "#6B7280" }}>
-                      {r.college.code} / {r.department.name} • {r.requester.fullName}
-                    </span>
-                  </div>
-                  <div style={{ fontSize: 15, fontWeight: 600, marginTop: 6 }}>
-                    {r.lines.map((l) => `${l.item.name} × ${l.quantityRequested} ${l.item.unit}`).join(", ")}
-                    <span className="tabular-num" style={{ color: "#4F5B67", fontWeight: 500, marginLeft: 8 }}>
-                      ({r.totalEstimatedCost.toLocaleString()} ETB)
-                    </span>
-                  </div>
-                  <div style={{ fontSize: 13, color: "#4F5B67", marginTop: 4 }}>{r.purpose}</div>
-                </div>
-                <StatusBadge status={r.status} />
-              </div>
-
-              <div style={{ marginTop: 12, paddingTop: 10, borderTop: "1px solid #F3F4F6" }}>
-                {renderQuickButtons(r)}
-              </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button type="button" onClick={() => setShowRequestModal(false)}>Cancel</button>
+              <button type="submit" disabled={draftLines.length === 0} style={{ background: "#1A73E8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <Send size={15} /> {editingRequestId ? "Resubmit" : "Submit Request"}
+              </button>
             </div>
-          ))}
-        </div>
-      ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>Request #</th>
-              <th>Priority</th>
-              <th>Requester / Dept</th>
-              <th>Item & Purpose</th>
-              <th>Est. Cost</th>
-              <th>Status</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {visibleRequests.map((r) => (
-              <tr key={r.id} className={updatedRowId === r.id ? "row-updated" : undefined}>
-                <td><code className="mono-id">{r.requestNumber}</code></td>
-                <td><StatusBadge status={r.priority} /></td>
-                <td>
-                  {r.requester.fullName}
-                  <div style={{ fontSize: 12, color: "#6B7280" }}>{r.college.code} / {r.department.name}</div>
-                </td>
-                <td>{r.purpose}</td>
-                <td className="tabular-num" style={{ whiteSpace: "nowrap" }}>{r.totalEstimatedCost.toLocaleString()} ETB</td>
-                <td><StatusBadge status={r.status} /></td>
-                <td>{renderQuickButtons(r)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+          </form>
+        </AppModal>
       )}
 
       {/* Inspect & Timeline Popup Modal */}

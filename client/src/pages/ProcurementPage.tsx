@@ -32,6 +32,7 @@ interface ShortageLine {
     id: string;
     requestNumber: string;
     status: string;
+    submittedAt?: string;
     college: { code: string };
     department: { name: string };
   };
@@ -54,6 +55,7 @@ interface PurchaseOrder {
   totalCost: number;
   notes: string | null;
   financeTransferRef: string | null;
+  financeTransferredAt?: string | null;
   adminPaymentRequestedAt?: string | null;
   adminPaymentApprovedAt?: string | null;
   supplierPaidAt?: string | null;
@@ -98,12 +100,14 @@ export default function ProcurementPage() {
   const isStoreOnly = user?.role === "STORE_KEEPER";
 
   const [loading, setLoading] = useState(true);
+  const [sortOrder, setSortOrder] = useState<"desc" | "asc">("desc");
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [shortages, setShortages] = useState<ShortageLine[]>([]);
   const [orders, setOrders] = useState<PurchaseOrder[]>([]);
   const [items, setItems] = useState<ItemRecord[]>([]);
   const [updatedPoId, setUpdatedPoId] = useState<string | null>(null);
 
+  const [showSupplierModal, setShowSupplierModal] = useState(false);
   const [supName, setSupName] = useState("");
   const [supContact, setSupContact] = useState("");
   const [supPhone, setSupPhone] = useState("");
@@ -179,6 +183,7 @@ export default function ProcurementPage() {
       setSupContact("");
       setSupPhone("");
       setSupCity("");
+      setShowSupplierModal(false);
       toast.success("External supplier added.");
       await loadAll();
     } catch (error) {
@@ -233,7 +238,7 @@ export default function ProcurementPage() {
       });
       setDraftLines([]);
       setPoNotes("");
-      toast.success("Purchase Order sent to Supplier Check.");
+      toast.success("Purchase Order sent to Supplier to check availability.");
       await loadAll();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to create PO");
@@ -243,7 +248,7 @@ export default function ProcurementPage() {
   const askAdminPaymentApproval = async (poId: string) => {
     try {
       await apiFetch(`/api/procurement/orders/${poId}/ask-admin-payment`, { method: "POST" });
-      toast.success("Asked Admin Approval to pay supplier.");
+      toast.success("Asked Finance & Admin to approve payment (after Storekeeper receipt).");
       flashPo(poId);
       await loadAll();
     } catch (error) {
@@ -276,14 +281,14 @@ export default function ProcurementPage() {
     }
   };
 
-  const placeOrderWithSupplier = async (poId: string) => {
+  const paySupplier = async (poId: string) => {
     try {
-      await apiFetch(`/api/procurement/orders/${poId}/mark-ordered`, { method: "POST" });
-      toast.success("Payment released & Order sent to supplier!");
+      await apiFetch(`/api/procurement/orders/${poId}/pay-supplier`, { method: "POST" });
+      toast.success("Supplier paid after Storekeeper delivery receipt!");
       flashPo(poId);
       await loadAll();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to place order");
+      toast.error(error instanceof Error ? error.message : "Payment failed");
     }
   };
 
@@ -374,7 +379,7 @@ export default function ProcurementPage() {
   const cancelPo = async (poId: string) => {
     const ok = await modal.confirm({
       title: "Cancel Purchase Order?",
-      message: "Cancel this PO and refund / release shortages back to queue?",
+      message: "Cancel this PO and release shortages back to queue?",
       confirmLabel: "Cancel PO",
       tone: "danger",
     });
@@ -390,11 +395,23 @@ export default function ProcurementPage() {
 
   if (loading) return <ShimmerLoader rows={4} />;
 
+  const sortedOrders = [...orders].sort((a, b) =>
+    sortOrder === "desc"
+      ? new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      : new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+  );
+
   return (
     <div>
-      <h2 style={{ marginTop: 0 }}>
-        {isStoreOnly ? "Incoming Physical Deliveries" : isAdminApprover ? "Purchase Approvals" : "Procurement, Suppliers & Goods Receiving"}
-      </h2>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 16 }}>
+        <h2 style={{ margin: 0 }}>
+          {isStoreOnly ? "Incoming Physical Deliveries" : isAdminApprover ? "Purchase Approvals" : "Procurement, Suppliers & Goods Receiving"}
+        </h2>
+        <select value={sortOrder} onChange={(e) => setSortOrder(e.target.value as "desc" | "asc")} title="Sort by Date & Time">
+          <option value="desc">Newest First (Date & Time ↓)</option>
+          <option value="asc">Oldest First (Date & Time ↑)</option>
+        </select>
+      </div>
 
       {!isStoreOnly && !isAdminApprover && (
         <section style={{ marginBottom: 26 }}>
@@ -459,7 +476,7 @@ export default function ProcurementPage() {
 
       {canProcure && (
         <section style={{ background: "#F9FAFB", border: "1px solid #E5E7EB", borderRadius: 10, padding: 16, marginBottom: 26 }}>
-          <h3 style={{ marginTop: 0 }}>2. Create Purchase Order</h3>
+          <h3 style={{ marginTop: 0 }}>2. Create Purchase Order (Ask Supplier Availability First)</h3>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
             <select
               value={manualItemId}
@@ -494,7 +511,7 @@ export default function ProcurementPage() {
                 </select>
                 <input placeholder="PO Notes (optional)" value={poNotes} onChange={(e) => setPoNotes(e.target.value)} style={{ flex: 1 }} />
                 <button type="submit" style={{ background: "#1A73E8", color: "#fff", border: "none" }}>
-                  Submit PO to Supplier
+                  Send PO to Supplier Check
                 </button>
               </div>
             </form>
@@ -503,11 +520,11 @@ export default function ProcurementPage() {
       )}
 
       <section style={{ marginBottom: 26 }}>
-        <h3>{isStoreOnly ? "Physical Deliveries to Receive" : "Purchase Orders & Approvals"}</h3>
+        <h3>{isStoreOnly ? "Physical Deliveries to Receive" : "Purchase Orders & Post-Delivery Payments"}</h3>
         <table>
           <thead>
             <tr>
-              <th>PO #</th>
+              <th>PO # & Date</th>
               <th>Supplier</th>
               <th>Items & Delivery Info</th>
               {!isStoreOnly && <th>Total Cost</th>}
@@ -516,9 +533,14 @@ export default function ProcurementPage() {
             </tr>
           </thead>
           <tbody>
-            {orders.map((po) => (
+            {sortedOrders.map((po) => (
               <tr key={po.id} className={updatedPoId === po.id ? "row-updated" : undefined}>
-                <td><code className="mono-id">{po.poNumber}</code></td>
+                <td>
+                  <code className="mono-id">{po.poNumber}</code>
+                  <div style={{ fontSize: 11, color: "#6B7280", fontFamily: "var(--font-mono)", marginTop: 3 }}>
+                    {new Date(po.createdAt).toLocaleString()}
+                  </div>
+                </td>
                 <td>
                   <div>{po.supplier.name}</div>
                   {po.supplier.cityRegion && <div style={{ fontSize: 12, color: "#6B7280" }}>{po.supplier.cityRegion}</div>}
@@ -540,9 +562,9 @@ export default function ProcurementPage() {
                       Car: {po.deliveryVehicleType || "Vehicle"} ({po.deliveryVehiclePlate}) • Driver: {po.deliveryDriverName}
                     </div>
                   )}
-                  {!isStoreOnly && po.procurementVerifiedReceiptAt && (
-                    <div style={{ fontSize: 12, color: "#1E8449", marginTop: 2 }}>
-                      ✓ Storekeeper receipt verified
+                  {!isStoreOnly && po.supplierPaidAt && (
+                    <div style={{ fontSize: 12, color: "#1E8449", fontWeight: 700, marginTop: 2 }}>
+                      ✓ Paid to Supplier
                     </div>
                   )}
                 </td>
@@ -550,56 +572,36 @@ export default function ProcurementPage() {
                 <td><StatusBadge status={po.status} /></td>
                 <td>
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                    {po.status === "FUNDS_TRANSFERRED" && (
-                      <>
-                        {canProcure && !po.adminPaymentRequestedAt && !po.adminPaymentApprovedAt && (
-                          <button onClick={() => askAdminPaymentApproval(po.id)} style={{ whiteSpace: "nowrap", background: "#E67E22", color: "#fff", border: "none" }}>
-                            Ask Admin Approval to Pay
-                          </button>
-                        )}
-                        {po.adminPaymentRequestedAt && !po.adminPaymentApprovedAt && (
-                          isAdminApprover ? (
-                            <>
-                              <button onClick={() => adminApprovePayment(po.id, true)} style={{ whiteSpace: "nowrap", background: "#1E8449", color: "#fff", border: "none" }}>
-                                ✓ Approve Pay Supplier
-                              </button>
-                              <button onClick={() => adminApprovePayment(po.id, false)} style={{ whiteSpace: "nowrap", background: "#E74C3C", color: "#fff", border: "none" }}>
-                                ✕ Reject
-                              </button>
-                            </>
-                          ) : (
-                            <span style={{ fontSize: 12, color: "#713F12", fontWeight: 600 }}>Waiting Admin Approval</span>
-                          )
-                        )}
-                        {canProcure && po.adminPaymentApprovedAt && (
-                          <button onClick={() => placeOrderWithSupplier(po.id)} style={{ whiteSpace: "nowrap", background: "#1A73E8", color: "#fff", border: "none" }}>
-                            Pay & Send Order
-                          </button>
-                        )}
-                      </>
-                    )}
-
-                    {canReceive && ["SUPPLIER_DELIVERED", "ORDERED", "PARTIALLY_RECEIVED"].includes(po.status) && (
+                    {canReceive && ["SUPPLIER_DELIVERED", "DELIVERY_REQUESTED", "ORDERED", "PARTIALLY_RECEIVED"].includes(po.status) && (
                       <button onClick={() => openReceiveModal(po)} style={{ whiteSpace: "nowrap", background: "#1ABC9C", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 4 }}>
                         <Truck size={14} /> Receive Goods
                       </button>
                     )}
 
-                    {canProcure && po.receipts.length > 0 && !po.procurementVerifiedReceiptAt && (
-                      <button
-                        onClick={async () => {
-                          try {
-                            await apiFetch(`/api/procurement/orders/${po.id}/verify-store-receipt`, { method: "POST" });
-                            toast.success(`Verified Storekeeper received ${po.poNumber}!`);
-                            flashPo(po.id);
-                            await loadAll();
-                          } catch (err) {
-                            toast.error(err instanceof Error ? err.message : "Failed");
-                          }
-                        }}
-                        style={{ whiteSpace: "nowrap", background: "#1E8449", color: "#fff", border: "none" }}
-                      >
-                        ✓ Confirm Storekeeper Received
+                    {canProcure && po.receipts.length > 0 && !po.adminPaymentRequestedAt && !po.supplierPaidAt && (
+                      <button onClick={() => askAdminPaymentApproval(po.id)} style={{ whiteSpace: "nowrap", background: "#E67E22", color: "#fff", border: "none" }}>
+                        Ask Finance & Admin to Pay
+                      </button>
+                    )}
+
+                    {po.receipts.length > 0 && po.adminPaymentRequestedAt && !po.adminPaymentApprovedAt && (
+                      isAdminApprover ? (
+                        <>
+                          <button onClick={() => adminApprovePayment(po.id, true)} style={{ whiteSpace: "nowrap", background: "#1E8449", color: "#fff", border: "none" }}>
+                            ✓ Approve Pay Supplier
+                          </button>
+                          <button onClick={() => adminApprovePayment(po.id, false)} style={{ whiteSpace: "nowrap", background: "#E74C3C", color: "#fff", border: "none" }}>
+                            ✕ Reject
+                          </button>
+                        </>
+                      ) : (
+                        <span style={{ fontSize: 12, color: "#713F12", fontWeight: 600 }}>Waiting Finance / Admin</span>
+                      )
+                    )}
+
+                    {canProcure && po.receipts.length > 0 && po.financeTransferredAt && po.adminPaymentApprovedAt && !po.supplierPaidAt && (
+                      <button onClick={() => paySupplier(po.id)} style={{ whiteSpace: "nowrap", background: "#1A73E8", color: "#fff", border: "none" }}>
+                        ✓ Pay Supplier
                       </button>
                     )}
 
@@ -609,7 +611,7 @@ export default function ProcurementPage() {
                       </button>
                     )}
 
-                    {canProcure && ["DRAFT", "PENDING_SUPPLIER_CHECK", "PENDING_FINANCE", "FUNDS_TRANSFERRED", "ORDERED"].includes(po.status) && (
+                    {canProcure && ["DRAFT", "PENDING_SUPPLIER_CHECK", "ORDERED"].includes(po.status) && po.receipts.length === 0 && (
                       <button onClick={() => cancelPo(po.id)} style={{ whiteSpace: "nowrap" }}>Cancel</button>
                     )}
                   </div>
@@ -622,18 +624,14 @@ export default function ProcurementPage() {
 
       {!isStoreOnly && !isAdminApprover && (
         <section>
-          <h3>4. External Suppliers Directory</h3>
-          {canProcure && (
-            <form onSubmit={addSupplier} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
-              <input placeholder="Supplier Name" value={supName} onChange={(e) => setSupName(e.target.value)} required />
-              <input placeholder="Contact Person" value={supContact} onChange={(e) => setSupContact(e.target.value)} />
-              <input placeholder="Phone" value={supPhone} onChange={(e) => setSupPhone(e.target.value)} />
-              <input placeholder="External City / Location" value={supCity} onChange={(e) => setSupCity(e.target.value)} />
-              <button type="submit" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+            <h3 style={{ margin: 0 }}>External Suppliers Directory</h3>
+            {canProcure && (
+              <button onClick={() => setShowSupplierModal(true)} style={{ background: "#1A73E8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 4 }}>
                 <Plus size={14} /> Add Supplier
               </button>
-            </form>
-          )}
+            )}
+          </div>
           <table>
             <thead>
               <tr><th>Supplier</th><th>External Location</th><th>Contact</th><th>Phone</th><th>POs</th></tr>
@@ -653,6 +651,28 @@ export default function ProcurementPage() {
         </section>
       )}
 
+      {/* Add Supplier Popup Modal */}
+      {showSupplierModal && (
+        <AppModal
+          title="Add External Supplier"
+          subtitle="Register a vendor outside the university"
+          wide={false}
+          accent="#1A73E8"
+          onClose={() => setShowSupplierModal(false)}
+        >
+          <form onSubmit={addSupplier} style={{ display: "grid", gap: 10 }}>
+            <input placeholder="Supplier Name" value={supName} onChange={(e) => setSupName(e.target.value)} required autoFocus />
+            <input placeholder="Contact Person" value={supContact} onChange={(e) => setSupContact(e.target.value)} />
+            <input placeholder="Phone" value={supPhone} onChange={(e) => setSupPhone(e.target.value)} />
+            <input placeholder="External City / Location" value={supCity} onChange={(e) => setSupCity(e.target.value)} />
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 6 }}>
+              <button type="button" onClick={() => setShowSupplierModal(false)}>Cancel</button>
+              <button type="submit" style={{ background: "#1A73E8", color: "#fff", border: "none" }}>Save Supplier</button>
+            </div>
+          </form>
+        </AppModal>
+      )}
+
       {/* Order Messages Popup Modal */}
       {openMsgPo && !isStoreOnly && (
         <AppModal
@@ -661,7 +681,11 @@ export default function ProcurementPage() {
           accent="#1A73E8"
           onClose={() => setOpenMsgPo(null)}
         >
-          <PoStepper status={openMsgPo.status} />
+          <PoStepper
+            status={openMsgPo.status}
+            hasReceipt={openMsgPo.receipts.length > 0}
+            supplierPaid={Boolean(openMsgPo.supplierPaidAt)}
+          />
           <div style={{ display: "grid", gap: 6, maxHeight: 260, overflowY: "auto", margin: "12px 0" }}>
             {messages.length === 0 ? (
               <div style={{ fontSize: 13, color: "#6B7280" }}>No messages yet.</div>

@@ -41,6 +41,7 @@ export default function AdminUsersPage() {
   const [colleges, setColleges] = useState<CollegeWithDepts[]>([]);
   const [suppliers, setSuppliers] = useState<SupplierSummary[]>([]);
   const [search, setSearch] = useState("");
+  const [sortOrder, setSortOrder] = useState<"desc" | "asc">("desc");
   const [viewMode, setViewMode] = useState<"cards" | "table">("cards");
   const [showCreateModal, setShowCreateModal] = useState(false);
 
@@ -188,15 +189,21 @@ export default function AdminUsersPage() {
 
   if (loading) return <ShimmerLoader rows={5} />;
 
-  const filtered = users.filter((u) => {
-    const q = search.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      u.fullName.toLowerCase().includes(q) ||
-      u.username.toLowerCase().includes(q) ||
-      u.role.toLowerCase().includes(q)
-    );
-  });
+  const filtered = users
+    .filter((u) => {
+      const q = search.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        u.fullName.toLowerCase().includes(q) ||
+        u.username.toLowerCase().includes(q) ||
+        u.role.toLowerCase().includes(q)
+      );
+    })
+    .sort((a, b) => {
+      const tA = new Date(a.createdAt ?? 0).getTime();
+      const tB = new Date(b.createdAt ?? 0).getTime();
+      return sortOrder === "desc" ? tB - tA : tA - tB;
+    });
 
   const scopeOf = (u: ManagedUser) =>
     u.supplier
@@ -214,8 +221,12 @@ export default function AdminUsersPage() {
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <div style={{ display: "flex", alignItems: "center", border: "1px solid #D1D5DB", borderRadius: 8, padding: "2px 10px", background: "#fff" }}>
             <Search size={14} color="#6B7280" />
-            <input placeholder="Search users..." value={search} onChange={(e) => setSearch(e.target.value)} style={{ border: "none", boxShadow: "none", width: 150 }} />
+            <input placeholder="Search users..." value={search} onChange={(e) => setSearch(e.target.value)} style={{ border: "none", boxShadow: "none", width: 140 }} />
           </div>
+          <select value={sortOrder} onChange={(e) => setSortOrder(e.target.value as "desc" | "asc")}>
+            <option value="desc">Newest First (Date & Time ↓)</option>
+            <option value="asc">Oldest First (Date & Time ↑)</option>
+          </select>
           <button onClick={() => setViewMode(viewMode === "cards" ? "table" : "cards")}>
             {viewMode === "cards" ? "Table View" : "Card Grid"}
           </button>
@@ -279,6 +290,11 @@ export default function AdminUsersPage() {
                   </strong>{" "}
                   • Demo Switcher: <strong>{u.isDemoAccount ? "ON" : "OFF"}</strong>
                 </div>
+                {u.createdAt && (
+                  <div style={{ fontSize: 11, color: "#6B7280", fontFamily: "var(--font-mono)", marginTop: 4 }}>
+                    Created: {new Date(u.createdAt).toLocaleString()}
+                  </div>
+                )}
               </div>
 
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap", paddingTop: 10, borderTop: "1px solid #F3F4F6" }}>
@@ -310,6 +326,7 @@ export default function AdminUsersPage() {
               <th>User</th>
               <th>Role</th>
               <th>Scope</th>
+              <th>Created</th>
               <th>Demo Switcher</th>
               <th>Status</th>
               <th>Actions</th>
@@ -329,6 +346,7 @@ export default function AdminUsersPage() {
                 </td>
                 <td><code>{u.role}</code></td>
                 <td>{scopeOf(u)}</td>
+                <td style={{ fontFamily: "var(--font-mono)", fontSize: 12 }}>{u.createdAt ? new Date(u.createdAt).toLocaleString() : "-"}</td>
                 <td><button onClick={() => toggleDemo(u)} style={{ fontSize: 12 }}>{u.isDemoAccount ? "Demo: ON" : "Demo: OFF"}</button></td>
                 <td><span style={{ color: u.isActive ? "#1E8449" : "#E74C3C", fontWeight: 600 }}>{u.isActive ? "Active" : "Disabled"}</span></td>
                 <td>

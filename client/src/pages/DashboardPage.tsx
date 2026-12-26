@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bell, Download, RefreshCw, Check } from "lucide-react";
+import { Download, RefreshCw } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 import { CoeEmblem, EduOfficialCrest } from "../components/EduEmblems";
@@ -22,14 +22,6 @@ type DashboardTarget =
   | "finance"
   | "ledger"
   | "audit";
-
-interface NotificationItem {
-  id: string;
-  title: string;
-  detail: string;
-  targetTab: DashboardTarget;
-  severity: "info" | "warning";
-}
 
 interface UsageRow {
   id: string;
@@ -70,7 +62,6 @@ interface RoleAnalytics {
 
 interface DashboardResponse {
   role: string;
-  notifications: NotificationItem[];
   usageBreakdown?: UsageRow[];
   roleAnalytics: RoleAnalytics;
 }
@@ -87,30 +78,6 @@ export default function DashboardPage({
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [collegeIdFilter, setCollegeIdFilter] = useState("");
-
-  const storageKey = `seen_notifs_${user?.id ?? "anon"}`;
-  const [seenIds, setSeenIds] = useState<string[]>(() => {
-    try {
-      return JSON.parse(localStorage.getItem(storageKey) || "[]");
-    } catch {
-      return [];
-    }
-  });
-  const [showSeen, setShowSeen] = useState(false);
-
-  const markSeen = (id: string) => {
-    setSeenIds((prev) => {
-      const next = prev.includes(id) ? prev : [...prev, id];
-      localStorage.setItem(storageKey, JSON.stringify(next));
-      return next;
-    });
-  };
-
-  const markAllSeen = () => {
-    const allIds = data?.notifications.map((n) => n.id) ?? [];
-    localStorage.setItem(storageKey, JSON.stringify(allIds));
-    setSeenIds(allIds);
-  };
 
   const load = async () => {
     setErr(null);
@@ -143,11 +110,6 @@ export default function DashboardPage({
   const isStoreKeeper = data.role === "STORE_KEEPER";
   const isAdmin = data.role === "ADMIN";
 
-  const visibleNotifs = showSeen
-    ? data.notifications
-    : data.notifications.filter((n) => !seenIds.includes(n.id));
-  const unseenCount = data.notifications.filter((n) => !seenIds.includes(n.id)).length;
-
   const analytics = data.roleAnalytics;
   const maxUsageVal = Math.max(1, ...(data.usageBreakdown ?? []).map((u) => u.totalIssuedValue));
 
@@ -160,7 +122,7 @@ export default function DashboardPage({
           color: "#fff",
           borderRadius: 14,
           padding: "20px 24px",
-          marginBottom: 20,
+          marginBottom: 22,
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
@@ -204,99 +166,9 @@ export default function DashboardPage({
         </div>
       </div>
 
-      {/* Notifications: Automatically removed when 0 unseen */}
-      {(visibleNotifs.length > 0 || (data.notifications.length > 0 && showSeen)) ? (
-        <section style={{ marginBottom: 22 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
-            <h3 style={{ display: "flex", alignItems: "center", gap: 8, margin: 0 }}>
-              <Bell size={18} color="#E67E22" /> Live Notifications ({unseenCount} unseen)
-            </h3>
-            <div style={{ display: "flex", gap: 8 }}>
-              {unseenCount > 0 && (
-                <button onClick={markAllSeen} style={{ fontSize: 12, padding: "5px 10px" }}>
-                  ✓ Mark All Seen
-                </button>
-              )}
-              {data.notifications.length > 0 && (
-                <button onClick={() => setShowSeen((s) => !s)} style={{ fontSize: 12, padding: "5px 10px" }}>
-                  {showSeen ? "Hide Seen" : `History (${data.notifications.length})`}
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div style={{ display: "grid", gap: 10 }}>
-            {visibleNotifs.map((n, idx) => {
-              const isSeen = seenIds.includes(n.id);
-              const accent = n.severity === "warning" ? "#E67E22" : "#1A73E8";
-              return (
-                <div
-                  key={n.id}
-                  className="hover-card"
-                  style={{
-                    background: isSeen ? "#F9FAFB" : "#FFFFFF",
-                    border: "1px solid #E5E7EB",
-                    borderLeft: `5px solid ${isSeen ? "#94A3B8" : accent}`,
-                    borderRadius: 10,
-                    padding: "12px 16px",
-                    opacity: isSeen ? 0.72 : 1,
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    flexWrap: "wrap",
-                    gap: 12,
-                    animation: "rowSlideIn 180ms ease-out both",
-                    animationDelay: `${idx * 25}ms`,
-                  }}
-                >
-                  <div
-                    onClick={() => {
-                      markSeen(n.id);
-                      onNavigate(n.targetTab);
-                    }}
-                    style={{ cursor: "pointer", flex: 1 }}
-                  >
-                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      {!isSeen && <span style={{ width: 8, height: 8, borderRadius: "50%", background: accent }} />}
-                      <strong style={{ fontSize: 14, color: "#0D1B2A" }}>{n.title}</strong>
-                    </div>
-                    <div style={{ fontSize: 13, color: "#4F5B67", marginTop: 3 }}>{n.detail}</div>
-                  </div>
-
-                  <div style={{ display: "flex", gap: 8 }}>
-                    {!isSeen && (
-                      <button onClick={() => markSeen(n.id)} style={{ fontSize: 12, padding: "5px 10px", display: "inline-flex", alignItems: "center", gap: 4 }}>
-                        <Check size={13} /> Seen
-                      </button>
-                    )}
-                    <button
-                      onClick={() => {
-                        markSeen(n.id);
-                        onNavigate(n.targetTab);
-                      }}
-                      style={{ fontSize: 12, padding: "5px 12px", background: "#1A73E8", color: "#fff", border: "none" }}
-                    >
-                      Open →
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      ) : data.notifications.length > 0 ? (
-        <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>
-          <button onClick={() => setShowSeen(true)} style={{ fontSize: 12, padding: "4px 10px", color: "#4F5B67" }}>
-            <Bell size={12} style={{ marginRight: 5, verticalAlign: "middle" }} />
-            Show Seen Alerts ({data.notifications.length})
-          </button>
-        </div>
-      ) : null}
-
-      {/* UNIVERSAL ROLE-RESPECTIVE ANALYTICS DASHBOARD (ALL USERS) */}
+      {/* Role-Respective Analytics Dashboard */}
       {analytics && (
         <section style={{ display: "grid", gap: 16, marginBottom: 22 }}>
-          {/* Filter Strip */}
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end", background: "#F9FAFB", padding: 14, borderRadius: 12, border: "1px solid #E5E7EB" }}>
             <label style={{ display: "grid", gap: 4, fontSize: 12, fontWeight: 600 }}>
               Start Date
@@ -324,14 +196,12 @@ export default function DashboardPage({
             )}
           </div>
 
-          {/* Mini KPI Progress Tiles */}
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 12 }}>
             {analytics.kpis.map((k) => (
               <MiniMetricTile key={k.label} label={k.label} value={k.value} sub={k.sub} pct={k.pct} />
             ))}
           </div>
 
-          {/* 3-Column Visual Charts */}
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 16 }}>
             <div className="hover-card" style={{ background: "#fff", border: "1px solid #E5E7EB", borderRadius: 12, padding: 16 }}>
               <h4 style={{ marginTop: 0, color: "#1E1B4B" }}>{analytics.chartTitles.bar}</h4>
@@ -353,7 +223,6 @@ export default function DashboardPage({
             </div>
           </div>
 
-          {/* Stage Distribution Treemap */}
           <div className="hover-card" style={{ background: "#fff", border: "1px solid #E5E7EB", borderRadius: 12, padding: 16 }}>
             <h4 style={{ marginTop: 0, color: "#1E1B4B" }}>{analytics.chartTitles.treemap}</h4>
             <TreemapStrip blocks={analytics.stageTreemap} />
@@ -361,7 +230,6 @@ export default function DashboardPage({
         </section>
       )}
 
-      {/* Exports & Usage Breakdown (Hidden from Supplier, Staff & Storekeeper) */}
       {!isSupplier && !isStaff && !isStoreKeeper && (data.usageBreakdown?.length ?? 0) > 0 && (
         <div style={{ background: "#F9FAFB", border: "1px solid #E5E7EB", borderRadius: 12, padding: 18 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>

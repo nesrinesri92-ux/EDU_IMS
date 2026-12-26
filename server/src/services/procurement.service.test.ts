@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { PurchaseOrderStatus } from "../generated/prisma/client.js";
 import {
-  assertCanPlaceOrderWithSupplier,
+  assertCanPaySupplierAfterArrival,
   validateReceiveLineQuantity,
 } from "./procurement.service.js";
 
-describe("Procurement & Finance Gate Rules", () => {
+describe("Procurement Pay-On-Delivery & Receiving Rules", () => {
   it("accepts partial deliveries within ordered quantity", () => {
     const remaining = validateReceiveLineQuantity({
       quantityOrdered: 10,
@@ -27,17 +26,37 @@ describe("Procurement & Finance Gate Rules", () => {
     ).toThrow(/Cannot receive more than remaining/);
   });
 
- it("blocks paying supplier before Finance transfer AND Admin approval", () => {
+  it("blocks paying supplier until Storekeeper receives goods, Finance transfers & Admin approves", () => {
     expect(() =>
-      assertCanPlaceOrderWithSupplier(PurchaseOrderStatus.PENDING_FINANCE, null)
-    ).toThrow(/Finance must transfer funds/);
+      assertCanPaySupplierAfterArrival({
+        hasStoreReceipt: false,
+        financeTransferredAt: new Date(),
+        adminPaymentApprovedAt: new Date(),
+      })
+    ).toThrow(/Storekeeper/);
 
     expect(() =>
-      assertCanPlaceOrderWithSupplier(PurchaseOrderStatus.FUNDS_TRANSFERRED, null)
+      assertCanPaySupplierAfterArrival({
+        hasStoreReceipt: true,
+        financeTransferredAt: null,
+        adminPaymentApprovedAt: new Date(),
+      })
+    ).toThrow(/Finance must transfer/);
+
+    expect(() =>
+      assertCanPaySupplierAfterArrival({
+        hasStoreReceipt: true,
+        financeTransferredAt: new Date(),
+        adminPaymentApprovedAt: null,
+      })
     ).toThrow(/Admin Approval/);
 
     expect(() =>
-      assertCanPlaceOrderWithSupplier(PurchaseOrderStatus.FUNDS_TRANSFERRED, new Date())
+      assertCanPaySupplierAfterArrival({
+        hasStoreReceipt: true,
+        financeTransferredAt: new Date(),
+        adminPaymentApprovedAt: new Date(),
+      })
     ).not.toThrow();
   });
 });

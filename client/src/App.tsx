@@ -1,8 +1,8 @@
-import { Component, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
+import { Component, useCallback, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
 import {
   LogOut, Users, Building2, ShieldAlert, UserCircle, LayoutDashboard,
   Package, ArrowLeftRight, ClipboardList, ShoppingCart, Cpu, Bell, Clock,
-  Truck, Wrench, Search, Menu,
+  Truck, Wrench, Search, Menu, Check,
 } from "lucide-react";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { ToastProvider } from "./context/ToastContext";
@@ -11,6 +11,7 @@ import { apiFetch } from "./lib/api";
 import UserAvatar from "./components/UserAvatar";
 import { EduOfficialCrest } from "./components/EduEmblems";
 import ShimmerLoader from "./components/ShimmerLoader";
+import AppModal from "./components/AppModal";
 import LoginPage from "./pages/LoginPage";
 import DashboardPage from "./pages/DashboardPage";
 import CataloguePage from "./pages/CataloguePage";
@@ -30,6 +31,14 @@ type Tab =
   | "home" | "catalogue" | "assets" | "maintenance" | "requests"
   | "procurement" | "finance" | "supplierPortal" | "ledger"
   | "users" | "org" | "audit" | "account";
+
+interface AppNotification {
+  id: string;
+  title: string;
+  detail: string;
+  targetTab: Tab;
+  severity: "info" | "warning";
+}
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state: { error: Error | null } = { error: null };
@@ -53,13 +62,45 @@ function Workspace() {
   const [tab, setTab] = useState<Tab>("home");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [globalSearch, setGlobalSearch] = useState("");
-  const [reqAlertCount, setReqAlertCount] = useState(0);
-  const [procAlertCount, setProcAlertCount] = useState(0);
-  const [finAlertCount, setFinAlertCount] = useState(0);
-  const [supAlertCount, setSupAlertCount] = useState(0);
+  const [allNotifications, setAllNotifications] = useState<AppNotification[]>([]);
+  const [bellOpen, setBellOpen] = useState(false);
   const [universityName, setUniversityName] = useState("Ethiopian Defence Univ.");
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const storageKey = `seen_notifs_${user?.id ?? "anon"}`;
+  const [seenIds, setSeenIds] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(storageKey) || "[]");
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      setSeenIds(JSON.parse(localStorage.getItem(storageKey) || "[]"));
+    } catch {
+      setSeenIds([]);
+    }
+  }, [storageKey]);
+
+  const markSeenAndOpen = (notif: AppNotification) => {
+    setSeenIds((prev) => {
+      const next = prev.includes(notif.id) ? prev : [...prev, notif.id];
+      localStorage.setItem(storageKey, JSON.stringify(next));
+      return next;
+    });
+    setBellOpen(false);
+    setTab(notif.targetTab);
+  };
+
+  const markAllSeen = () => {
+    const allIds = allNotifications.map((n) => n.id);
+    localStorage.setItem(storageKey, JSON.stringify(allIds));
+    setSeenIds(allIds);
+    setBellOpen(false);
+  };
 
   const loadBranding = () => {
     fetch("/api/auth/branding")
@@ -72,6 +113,13 @@ function Workspace() {
       })
       .catch(() => {});
   };
+
+  const fetchNotifications = useCallback(() => {
+    if (!user) return;
+    apiFetch<{ notifications: AppNotification[] }>("/api/reports/dashboard")
+      .then((res) => setAllNotifications(res.notifications ?? []))
+      .catch(() => {});
+  }, [user]);
 
   useEffect(() => {
     loadBranding();
@@ -86,18 +134,19 @@ function Workspace() {
   }, []);
 
   useEffect(() => {
-    if (!user) return;
-    apiFetch<{ notifications: Array<{ targetTab: string }> }>("/api/reports/dashboard")
-      .then((res) => {
-        setReqAlertCount(res.notifications.filter((n) => n.targetTab === "requests").length);
-        setProcAlertCount(res.notifications.filter((n) => n.targetTab === "procurement").length);
-        setFinAlertCount(res.notifications.filter((n) => n.targetTab === "finance").length);
-        setSupAlertCount(res.notifications.filter((n) => n.targetTab === "supplierPortal").length);
-      })
-      .catch(() => {});
-  }, [user, tab]);
+    fetchNotifications();
+    const t = window.setInterval(fetchNotifications, 20000);
+    return () => window.clearInterval(t);
+  }, [fetchNotifications, tab]);
 
   if (!user) return null;
+
+  const unseenNotifs = allNotifications.filter((n) => !seenIds.includes(n.id));
+  const reqAlertCount = unseenNotifs.filter((n) => n.targetTab === "requests").length;
+  const procAlertCount = unseenNotifs.filter((n) => n.targetTab === "procurement").length;
+  const finAlertCount = unseenNotifs.filter((n) => n.targetTab === "finance").length;
+  const supAlertCount = unseenNotifs.filter((n) => n.targetTab === "supplierPortal").length;
+  const totalUnseen = unseenNotifs.length;
 
   const isAdmin = user.role === "ADMIN";
   const isSupplier = user.role === "SUPPLIER";
@@ -108,7 +157,6 @@ function Workspace() {
   const canSeeLedger = user.role === "STORE_KEEPER";
   const canSeeProcurement = ["ADMIN", "PROCUREMENT", "STORE_KEEPER", "UNIVERSITY_APPROVER"].includes(user.role);
   const canSeeFinance = ["FINANCE", "COLLEGE_APPROVER", "UNIVERSITY_APPROVER"].includes(user.role);
-  const totalAlerts = reqAlertCount + procAlertCount + finAlertCount + supAlertCount;
 
   const navItems: Array<{ id: Tab; label: string; icon: ReactNode; badge?: number }> = [
     { id: "home", label: "Overview", icon: <LayoutDashboard size={17} /> },
@@ -148,81 +196,73 @@ function Workspace() {
           padding: sidebarCollapsed ? "18px 12px" : 20,
           display: "flex",
           flexDirection: "column",
-          justifyContent: "space-between",
         }}
       >
-        <div>
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 18 }}>
-            {logoUrl ? (
-              <img
-                src={logoUrl}
-                alt="EDU Logo"
-                onError={() => setLogoUrl(null)}
-                style={{ width: 38, height: 38, objectFit: "contain", borderRadius: 8, background: "#fff", padding: 2, flexShrink: 0 }}
-              />
-            ) : (
-              <span style={{ flexShrink: 0 }}><EduOfficialCrest size={38} /></span>
-            )}
-            {!sidebarCollapsed && (
-              <div style={{ overflow: "hidden" }}>
-                <div style={{ fontSize: 10, color: "#F1C40F", fontWeight: 700, letterSpacing: "0.05em" }}>EDU • BISHOFTU</div>
-                <h2 style={{ fontSize: 14, margin: 0, color: "#fff", whiteSpace: "nowrap" }}>{universityName}</h2>
-              </div>
-            )}
-          </div>
-
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 18, padding: "8px", background: "#162638", borderRadius: 8 }}>
-            <UserAvatar fullName={user.fullName} avatarUrl={user.avatarUrl} size={34} />
-            {!sidebarCollapsed && (
-              <div style={{ fontSize: 12, overflow: "hidden" }}>
-                <div style={{ fontWeight: 600, color: "#fff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{user.fullName}</div>
-                <div style={{ color: "#38bdf8" }}>{user.role}</div>
-              </div>
-            )}
-          </div>
-
-          <nav className="nav-list">
-            <span
-              className="nav-active-bar"
-              style={{ transform: `translateY(${activeIdx * 42 + 2}px)` }}
+        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 18 }}>
+          {logoUrl ? (
+            <img
+              src={logoUrl}
+              alt="EDU Logo"
+              onError={() => setLogoUrl(null)}
+              style={{ width: 38, height: 38, objectFit: "contain", borderRadius: 8, background: "#fff", padding: 2, flexShrink: 0 }}
             />
-            {navItems.map((item) => {
-              const active = tab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  title={item.label}
-                  onClick={() => setTab(item.id)}
-                  style={{
-                    height: 38,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: sidebarCollapsed ? "center" : "space-between",
-                    padding: sidebarCollapsed ? "0 8px" : "0 12px 0 14px",
-                    borderRadius: 8,
-                    border: "none",
-                    background: active ? "#1A73E8" : "transparent",
-                    color: "#fff",
-                    fontSize: 14,
-                    fontWeight: 500,
-                  }}
-                >
-                  <span style={{ display: "flex", alignItems: "center", gap: 10, whiteSpace: "nowrap" }}>
-                    {item.icon}
-                    {!sidebarCollapsed && <span>{item.label}</span>}
-                  </span>
-                  {!sidebarCollapsed && item.badge !== undefined && item.badge > 0 && (
-                    <span style={{ background: "#E74C3C", color: "#fff", fontSize: 11, fontWeight: 700, padding: "1px 7px", borderRadius: 999 }}>
-                      {item.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
+          ) : (
+            <span style={{ flexShrink: 0 }}><EduOfficialCrest size={38} /></span>
+          )}
+          {!sidebarCollapsed && (
+            <div style={{ overflow: "hidden" }}>
+              <div style={{ fontSize: 10, color: "#F1C40F", fontWeight: 700, letterSpacing: "0.05em" }}>EDU • BISHOFTU</div>
+              <h2 style={{ fontSize: 14, margin: 0, color: "#fff", whiteSpace: "nowrap" }}>{universityName}</h2>
+            </div>
+          )}
         </div>
 
-         
+        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 18, padding: "8px", background: "#162638", borderRadius: 8 }}>
+          <UserAvatar fullName={user.fullName} avatarUrl={user.avatarUrl} size={34} />
+          {!sidebarCollapsed && (
+            <div style={{ fontSize: 12, overflow: "hidden" }}>
+              <div style={{ fontWeight: 600, color: "#fff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{user.fullName}</div>
+              <div style={{ color: "#38bdf8" }}>{user.role}</div>
+            </div>
+          )}
+        </div>
+
+        <nav className="nav-list">
+          <span className="nav-active-bar" style={{ transform: `translateY(${activeIdx * 42 + 2}px)` }} />
+          {navItems.map((item) => {
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                title={item.label}
+                onClick={() => setTab(item.id)}
+                style={{
+                  height: 38,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: sidebarCollapsed ? "center" : "space-between",
+                  padding: sidebarCollapsed ? "0 8px" : "0 12px 0 14px",
+                  borderRadius: 8,
+                  border: "none",
+                  background: active ? "#1A73E8" : "transparent",
+                  color: "#fff",
+                  fontSize: 14,
+                  fontWeight: 500,
+                }}
+              >
+                <span style={{ display: "flex", alignItems: "center", gap: 10, whiteSpace: "nowrap" }}>
+                  {item.icon}
+                  {!sidebarCollapsed && <span>{item.label}</span>}
+                </span>
+                {!sidebarCollapsed && item.badge !== undefined && item.badge > 0 && (
+                  <span style={{ background: "#F1C40F", color: "#0D1B2A", fontSize: 11, fontWeight: 800, padding: "1px 7px", borderRadius: 999 }}>
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
       </aside>
 
       <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, background: "#F9FAFB" }}>
@@ -280,64 +320,61 @@ function Workspace() {
             )}
           </div>
 
+          {/* Right Top Bar: Auto-Lock, Animated Yellow Notification Bell (Number Only), Profile, Top-Right Sign Out */}
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, color: "#CBD5E1", background: "#162638", padding: "5px 10px", borderRadius: 999, border: "1px solid #334155" }}>
-              <Clock size={13} /> Auto-Lock: 15m
+              <Clock size={13} /> 15m
             </span>
 
             <button
-              onClick={() =>
-                setTab(
-                  supAlertCount > 0
-                    ? "supplierPortal"
-                    : finAlertCount > 0
-                    ? "finance"
-                    : reqAlertCount > 0
-                    ? "requests"
-                    : procAlertCount > 0
-                    ? "procurement"
-                    : "home"
-                )
-              }
+              onClick={() => setBellOpen(true)}
+              title="Open Notifications"
+              className={totalUnseen > 0 ? "bell-alert-btn" : undefined}
               style={{
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 6,
+                padding: "6px 11px",
+                background: totalUnseen > 0 ? "#F1C40F" : "#162638",
+                borderColor: totalUnseen > 0 ? "#F1C40F" : "#334155",
+                color: totalUnseen > 0 ? "#0D1B2A" : "#94A3B8",
+                fontWeight: 800,
+                fontFamily: "var(--font-mono)",
                 fontSize: 13,
-                background: totalAlerts > 0 ? "#F1C40F" : "#162638",
-                borderColor: totalAlerts > 0 ? "#F1C40F" : "#334155",
-                color: totalAlerts > 0 ? "#0D1B2A" : "#E2E8F0",
-                fontWeight: 600,
               }}
             >
-              <Bell size={14} />
-              {totalAlerts > 0 ? `${totalAlerts} Alerts` : "Inbox Clear"}
+              <span className={totalUnseen > 0 ? "bell-icon-ring" : undefined}>
+                <Bell size={16} color={totalUnseen > 0 ? "#0D1B2A" : "#F1C40F"} />
+              </span>
+              <span>{totalUnseen}</span>
             </button>
 
             <button
               onClick={() => setTab("account")}
+              title="My Profile"
               style={{ display: "inline-flex", alignItems: "center", gap: 7, padding: "4px 10px", background: "#162638", borderColor: "#334155", color: "#FFFFFF" }}
             >
               <UserAvatar fullName={user.fullName} avatarUrl={user.avatarUrl} size={22} />
               <span style={{ fontSize: 12, fontWeight: 600 }}>{user.username}</span>
             </button>
+
             <button
-           onClick={() => logout()}
-           title="Sign Out"
-           style={{
-             display: "inline-flex",
-             alignItems: "center",
-             gap: 6,
-             padding: "6px 12px",
-             background: "#E74C3C",
-             borderColor: "#E74C3C",
-             color: "#FFFFFF",
-             fontSize: 13,
-             fontWeight: 600,
-           }}
-         >
-           <LogOut size={14} /> Sign Out
-         </button>
+              onClick={() => logout()}
+              title="Sign Out"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                padding: "6px 12px",
+                background: "#E74C3C",
+                borderColor: "#E74C3C",
+                color: "#FFFFFF",
+                fontSize: 13,
+                fontWeight: 600,
+              }}
+            >
+              <LogOut size={14} /> Sign Out
+            </button>
           </div>
         </header>
 
@@ -359,6 +396,53 @@ function Workspace() {
           </div>
         </main>
       </div>
+
+      {/* Animated Yellow Bell Notifications Popup (Clicking any removes it from top count) */}
+      {bellOpen && (
+        <AppModal
+          title={`Notifications (${unseenNotifs.length})`}
+          subtitle="Click any notification to open it and clear it from the top bell"
+          accent="#F1C40F"
+          onClose={() => setBellOpen(false)}
+        >
+          {unseenNotifs.length === 0 ? (
+            <p style={{ color: "#6B7280", margin: 0 }}>No unseen notifications.</p>
+          ) : (
+            <div style={{ display: "grid", gap: 8 }}>
+              <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                <button onClick={markAllSeen} style={{ fontSize: 12 }}>✓ Clear All Notifications</button>
+              </div>
+              {unseenNotifs.map((n) => (
+                <div
+                  key={n.id}
+                  className="hover-card"
+                  onClick={() => markSeenAndOpen(n)}
+                  style={{
+                    cursor: "pointer",
+                    background: "#F9FAFB",
+                    border: "1px solid #E5E7EB",
+                    borderLeft: `5px solid ${n.severity === "warning" ? "#E67E22" : "#1A73E8"}`,
+                    borderRadius: 10,
+                    padding: "10px 14px",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: 10,
+                  }}
+                >
+                  <div>
+                    <strong style={{ fontSize: 14, color: "#0D1B2A" }}>{n.title}</strong>
+                    <div style={{ fontSize: 12, color: "#4F5B67", marginTop: 2 }}>{n.detail}</div>
+                  </div>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: "#1A73E8", whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                    <Check size={13} /> Open →
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </AppModal>
+      )}
     </div>
   );
 }

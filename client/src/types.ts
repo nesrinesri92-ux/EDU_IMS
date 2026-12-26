@@ -6,8 +6,8 @@ export type Role =
   | "COLLEGE_APPROVER"
   | "UNIVERSITY_APPROVER"
   | "PROCUREMENT"
-  | "SUPPLIER"
-  | "FINANCE";
+  | "FINANCE"
+  | "SUPPLIER";
 
 export interface CollegeSummary {
   id: string;
@@ -23,8 +23,6 @@ export interface DepartmentSummary {
 }
 
 export interface CollegeWithDepts extends CollegeSummary {
-  allocatedBudget: number;
-  spentBudget: number;
   departments: DepartmentSummary[];
 }
 
@@ -58,6 +56,7 @@ export interface ManagedUser {
   isDemoAccount: boolean;
   lockedUntil: string | null;
   lastLoginAt: string | null;
+  createdAt?: string;
   collegeId: string | null;
   departmentId: string | null;
   supplierId: string | null;

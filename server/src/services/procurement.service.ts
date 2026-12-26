@@ -13,8 +13,6 @@ import { AppError } from "../lib/errors.js";
 import { applyConsumableMovement, type TxClient } from "./stock.service.js";
 import { checkCollegeBudget } from "./workflow.service.js";
 
-
-
 export function validateReceiveLineQuantity(params: {
   quantityOrdered: number;
   quantityAlreadyReceived: number;
@@ -31,20 +29,27 @@ export function validateReceiveLineQuantity(params: {
   return remaining - params.quantityGoodNow;
 }
 
-export function assertCanPlaceOrderWithSupplier(
-  status: PurchaseOrderStatus,
-  adminPaymentApprovedAt?: Date | null
-) {
-  if (status !== PurchaseOrderStatus.FUNDS_TRANSFERRED) {
+export function assertCanPaySupplierAfterArrival(params: {
+  hasStoreReceipt: boolean;
+  financeTransferredAt?: Date | null;
+  adminPaymentApprovedAt?: Date | null;
+}) {
+  if (!params.hasStoreReceipt) {
+    throw new AppError(
+      409,
+      "Goods must arrive at Central Store and be received by the Storekeeper before paying the supplier."
+    );
+  }
+  if (!params.financeTransferredAt) {
     throw new AppError(
       409,
       "Finance must transfer funds to Procurement before paying the supplier."
     );
   }
-  if (!adminPaymentApprovedAt) {
+  if (!params.adminPaymentApprovedAt) {
     throw new AppError(
       409,
-      "Procurement must ask Admin Approval before paying the supplier."
+      "Procurement must get Admin Approval before paying the supplier."
     );
   }
 }
@@ -52,16 +57,16 @@ export function assertCanPlaceOrderWithSupplier(
 export async function getProcurementShortages() {
   const lines = await prisma.requestLine.findMany({
     where: {
-     request: {
-     status: {
-       in: [
-         RequestStatus.AWAITING_PROCUREMENT,
-         RequestStatus.PARTIALLY_ISSUED,
-         RequestStatus.PENDING_ADMIN_PURCHASE,
-         RequestStatus.ADMIN_APPROVED_FOR_PO,
-       ],
-     },
-   },
+      request: {
+        status: {
+          in: [
+            RequestStatus.AWAITING_PROCUREMENT,
+            RequestStatus.PARTIALLY_ISSUED,
+            RequestStatus.PENDING_ADMIN_PURCHASE,
+            RequestStatus.ADMIN_APPROVED_FOR_PO,
+          ],
+        },
+      },
     },
     include: {
       item: {
@@ -101,21 +106,18 @@ export async function createPurchaseOrder(params: {
   notes?: string;
   submitForFinance?: boolean;
   askSupplierFirst?: boolean;
-  
   lines: Array<{
     itemId: string;
     requestLineId?: string;
     quantityOrdered: number;
     unitCost: number;
-
   }>;
-  
 }) {
   const supplier = await prisma.supplier.findUnique({ where: { id: params.supplierId } });
   if (!supplier || !supplier.isActive) {
     throw new AppError(400, "Selected supplier does not exist or is inactive.");
   }
- 
+
   return prisma.$transaction(async (tx: TxClient) => {
     let totalCost = 0;
 
@@ -127,18 +129,18 @@ export async function createPurchaseOrder(params: {
 
       if (line.requestLineId) {
         const reqLine = await tx.requestLine.findUnique({
-       where: { id: line.requestLineId },
-       include: { request: true },
-     });
-     if (!reqLine || reqLine.itemId !== line.itemId) {
-       throw new AppError(400, "Invalid linked request line.");
-     }
-     if (reqLine.request.status !== RequestStatus.ADMIN_APPROVED_FOR_PO) {
-       throw new AppError(
-         409,
-         "Admin must approve this purchase request before Procurement can create a PO to a supplier."
-       );
-     }
+          where: { id: line.requestLineId },
+          include: { request: true },
+        });
+        if (!reqLine || reqLine.itemId !== line.itemId) {
+          throw new AppError(400, "Invalid linked request line.");
+        }
+        if (reqLine.request.status !== RequestStatus.ADMIN_APPROVED_FOR_PO) {
+          throw new AppError(
+            409,
+            "Admin must approve this purchase request before Procurement can create a PO."
+          );
+        }
         const remainingToOrder =
           reqLine.quantityRequested - reqLine.quantityIssued - reqLine.quantityProcured;
         if (line.quantityOrdered > remainingToOrder) {
@@ -158,14 +160,10 @@ export async function createPurchaseOrder(params: {
 
     return tx.purchaseOrder.create({
       data: {
-         
         poNumber,
         supplierId: supplier.id,
         createdById: params.createdById,
-        status:
-       params.askSupplierFirst === false
-         ? PurchaseOrderStatus.PENDING_FINANCE
-         : PurchaseOrderStatus.PENDING_SUPPLIER_CHECK,
+        status: PurchaseOrderStatus.PENDING_SUPPLIER_CHECK,
         totalCost: totalCost.toFixed(2),
         expectedDate: params.expectedDate ? new Date(params.expectedDate) : null,
         notes: params.notes || null,
@@ -181,14 +179,37 @@ export async function createPurchaseOrder(params: {
       include: { lines: true, supplier: true },
     });
   });
-const initialStatus =
-  params.askSupplierFirst === true
-    ? PurchaseOrderStatus.PENDING_SUPPLIER_CHECK
-    : params.submitForFinance !== false
-    ? PurchaseOrderStatus.PENDING_FINANCE
-    : PurchaseOrderStatus.DRAFT;
 }
-   
+
+export async function requestPaymentAfterStoreReceipt(poId: string, actorId: string) {
+  const po = await prisma.purchaseOrder.findUnique({
+    where: { id: poId },
+    include: { receipts: true },
+  });
+  if (!po) throw new AppError(404, "Purchase Order not found.");
+  if (po.receipts.length === 0) {
+    throw new AppError(
+      409,
+      "Cannot request payment yet — Storekeeper must receive the goods into store first."
+    );
+  }
+
+  return prisma.purchaseOrder.update({
+    where: { id: po.id },
+    data: {
+      procurementVerifiedReceiptAt: po.procurementVerifiedReceiptAt ?? new Date(),
+      procurementVerifiedReceiptById: po.procurementVerifiedReceiptById ?? actorId,
+      adminPaymentRequestedAt: new Date(),
+      messages: {
+        create: {
+          senderId: actorId,
+          message: `Storekeeper received goods (${po.receipts[0].receiptNumber}). Procurement asked Finance & Admin to approve payment for ${po.poNumber}.`,
+        },
+      },
+    },
+  });
+}
+
 export async function transferFundsByFinance(params: {
   poId: string;
   financeUserId: string;
@@ -200,12 +221,22 @@ export async function transferFundsByFinance(params: {
       where: { id: params.poId },
       include: {
         supplier: true,
+        receipts: true,
         lines: { include: { requestLine: { include: { request: true } } } },
       },
     });
     if (!po) throw new AppError(404, "Purchase Order not found.");
-    if (po.status !== PurchaseOrderStatus.PENDING_FINANCE && po.status !== PurchaseOrderStatus.DRAFT) {
-      throw new AppError(409, `PO status ${po.status} is not awaiting Finance transfer.`);
+    if (po.receipts.length === 0) {
+      throw new AppError(
+        409,
+        "Cannot transfer funds before goods arrive and are received by Storekeeper."
+      );
+    }
+    if (!po.adminPaymentRequestedAt) {
+      throw new AppError(409, "Procurement must request payment after Storekeeper receipt first.");
+    }
+    if (po.financeTransferredAt) {
+      throw new AppError(409, "Funds have already been transferred for this PO.");
     }
 
     const inferredCollegeId =
@@ -244,7 +275,7 @@ export async function transferFundsByFinance(params: {
         transactionNumber: txnNum,
         type: TransactionType.PO_PAYMENT,
         amount: poAmount.toFixed(2),
-        description: `Demo Bank Transfer ${transferRef} for ${po.poNumber} -> ${po.supplier.name}`,
+        description: `Transfer to Procurement ${transferRef} (after Store GRN) for ${po.poNumber} -> ${po.supplier.name}`,
         collegeId: inferredCollegeId,
         supplierId: po.supplierId,
         purchaseOrderId: po.id,
@@ -255,14 +286,13 @@ export async function transferFundsByFinance(params: {
     const updatedPo = await tx.purchaseOrder.update({
       where: { id: po.id },
       data: {
-        status: PurchaseOrderStatus.FUNDS_TRANSFERRED,
         financeTransferRef: transferRef,
         financeTransferredAt: new Date(),
         financeTransferredById: params.financeUserId,
         messages: {
           create: {
             senderId: params.financeUserId,
-            message: `Finance transferred ${poAmount.toLocaleString()} ETB to Procurement (Demo Ref: ${transferRef}). ${params.note || "Procurement may now place order with supplier."}`,
+            message: `Finance transferred ${poAmount.toLocaleString()} ETB to Procurement (Ref: ${transferRef}). ${params.note || ""}`.trim(),
           },
         },
       },
@@ -272,40 +302,19 @@ export async function transferFundsByFinance(params: {
   });
 }
 
-export async function requestAdminPoPaymentApproval(poId: string, actorId: string) {
-  const po = await prisma.purchaseOrder.findUnique({ where: { id: poId } });
-  if (!po) throw new AppError(404, "Purchase Order not found.");
-  if (
-    po.status !== PurchaseOrderStatus.FUNDS_TRANSFERRED &&
-    po.status !== PurchaseOrderStatus.PENDING_FINANCE
-  ) {
-    throw new AppError(409, `Cannot request payment approval while PO is ${po.status}.`);
-  }
-
-  return prisma.purchaseOrder.update({
-    where: { id: po.id },
-    data: {
-      adminPaymentRequestedAt: new Date(),
-      messages: {
-        create: {
-          senderId: actorId,
-          message: `Procurement requested Admin Approval to pay supplier for ${po.poNumber}.`,
-        },
-      },
-    },
-  });
-}
-
 export async function adminDecidePoPayment(
   poId: string,
   adminId: string,
   approve: boolean,
   reason?: string
 ) {
-  const po = await prisma.purchaseOrder.findUnique({ where: { id: poId } });
+  const po = await prisma.purchaseOrder.findUnique({
+    where: { id: poId },
+    include: { receipts: true },
+  });
   if (!po) throw new AppError(404, "Purchase Order not found.");
-  if (!po.adminPaymentRequestedAt) {
-    throw new AppError(409, "Procurement has not requested Admin approval for this PO yet.");
+  if (po.receipts.length === 0 || !po.adminPaymentRequestedAt) {
+    throw new AppError(409, "Storekeeper receipt and Procurement request are required first.");
   }
 
   return prisma.purchaseOrder.update({
@@ -318,27 +327,41 @@ export async function adminDecidePoPayment(
           senderId: adminId,
           message: approve
             ? `Admin APPROVED Procurement to pay supplier for ${po.poNumber}.`
-            : `Admin REJECTED supplier payment request: ${reason || "Rejected by Admin"}`,
+            : `Admin REJECTED supplier payment: ${reason || "Rejected by Admin"}`,
         },
       },
     },
   });
 }
 
-export async function markPurchaseOrderOrdered(poId: string, actorId: string) {
-  const po = await prisma.purchaseOrder.findUnique({ where: { id: poId } });
+export async function paySupplierAfterDelivery(poId: string, actorId: string) {
+  const po = await prisma.purchaseOrder.findUnique({
+    where: { id: poId },
+    include: { receipts: true, supplier: true },
+  });
   if (!po) throw new AppError(404, "Purchase Order not found.");
-  assertCanPlaceOrderWithSupplier(po.status, po.adminPaymentApprovedAt);
+
+  assertCanPaySupplierAfterArrival({
+    hasStoreReceipt: po.receipts.length > 0,
+    financeTransferredAt: po.financeTransferredAt,
+    adminPaymentApprovedAt: po.adminPaymentApprovedAt,
+  });
+
+  if (po.supplierPaidAt) {
+    throw new AppError(409, "Supplier has already been paid for this Purchase Order.");
+  }
 
   return prisma.purchaseOrder.update({
     where: { id: poId },
     data: {
-      status: PurchaseOrderStatus.ORDERED,
       supplierPaidAt: new Date(),
+      paymentVerifiedAt: new Date(),
+      paymentIssueNote: null,
+      supplierPaymentRequestedAt: null,
       messages: {
         create: {
           senderId: actorId,
-          message: `Procurement paid supplier & placed ${po.poNumber} (Ref: ${po.financeTransferRef}, Admin approved).`,
+          message: `Procurement paid ${po.supplier.name} after Storekeeper receipt (Ref: ${po.financeTransferRef}).`,
         },
       },
     },
@@ -346,7 +369,6 @@ export async function markPurchaseOrderOrdered(poId: string, actorId: string) {
 }
 
 export async function cancelOrRejectPurchaseOrder(params: {
-
   poId: string;
   actorId: string;
   isSupplierRejection?: boolean;
@@ -363,12 +385,12 @@ export async function cancelOrRejectPurchaseOrder(params: {
     if (!po) throw new AppError(404, "Purchase Order not found.");
 
     const allowed: PurchaseOrderStatus[] = [
-   PurchaseOrderStatus.DRAFT,
-   PurchaseOrderStatus.PENDING_SUPPLIER_CHECK,
-   PurchaseOrderStatus.PENDING_FINANCE,
-   PurchaseOrderStatus.FUNDS_TRANSFERRED,
-   PurchaseOrderStatus.ORDERED,
- ];
+      PurchaseOrderStatus.DRAFT,
+      PurchaseOrderStatus.PENDING_SUPPLIER_CHECK,
+      PurchaseOrderStatus.PENDING_FINANCE,
+      PurchaseOrderStatus.FUNDS_TRANSFERRED,
+      PurchaseOrderStatus.ORDERED,
+    ];
     if (!allowed.includes(po.status)) {
       throw new AppError(409, "Cannot cancel/reject a PO that already received deliveries.");
     }
@@ -432,7 +454,6 @@ export async function cancelOrRejectPurchaseOrder(params: {
 }
 
 export async function receivePurchaseOrderGoods(params: {
-  
   poId: string;
   receivedById: string;
   notes?: string;
@@ -457,12 +478,13 @@ export async function receivePurchaseOrderGoods(params: {
     });
     if (!po) throw new AppError(404, "Purchase Order not found.");
     if (
-   po.status !== PurchaseOrderStatus.SUPPLIER_DELIVERED &&
-   po.status !== PurchaseOrderStatus.ORDERED &&
-   po.status !== PurchaseOrderStatus.PARTIALLY_RECEIVED
- ) {
-   throw new AppError(409, `PO status ${po.status} cannot receive deliveries.`);
- }
+      po.status !== PurchaseOrderStatus.SUPPLIER_DELIVERED &&
+      po.status !== PurchaseOrderStatus.DELIVERY_REQUESTED &&
+      po.status !== PurchaseOrderStatus.ORDERED &&
+      po.status !== PurchaseOrderStatus.PARTIALLY_RECEIVED
+    ) {
+      throw new AppError(409, `PO status ${po.status} cannot receive deliveries.`);
+    }
 
     const totalReceivingNow = params.lines.reduce(
       (sum, l) => sum + l.quantityGood + l.quantityDamaged,
@@ -492,7 +514,8 @@ export async function receivePurchaseOrderGoods(params: {
 
       const poLine = poLineMap.get(inputLine.poLineId);
       if (!poLine) throw new AppError(400, "Invalid PO line reference.");
-       validateReceiveLineQuantity({
+
+      validateReceiveLineQuantity({
         quantityOrdered: poLine.quantityOrdered,
         quantityAlreadyReceived: poLine.quantityReceived,
         quantityGoodNow: inputLine.quantityGood,
@@ -557,13 +580,12 @@ export async function receivePurchaseOrderGoods(params: {
         });
 
         if (
-       poLine.requestLine &&
-       (poLine.requestLine.request.status === RequestStatus.AWAITING_PROCUREMENT ||
-         poLine.requestLine.request.status === RequestStatus.PARTIALLY_ISSUED ||
-         poLine.requestLine.request.status === RequestStatus.ADMIN_APPROVED_FOR_PO)
-     ) {
+          poLine.requestLine &&
+          (poLine.requestLine.request.status === RequestStatus.AWAITING_PROCUREMENT ||
+            poLine.requestLine.request.status === RequestStatus.PARTIALLY_ISSUED ||
+            poLine.requestLine.request.status === RequestStatus.ADMIN_APPROVED_FOR_PO)
+        ) {
           requestsToWakeUp.set(
-            
             poLine.requestLine.request.id,
             poLine.requestLine.request.remindWhenAvailable
           );
@@ -606,94 +628,5 @@ export async function receivePurchaseOrderGoods(params: {
     });
 
     return { receipt, purchaseOrder: updatedPo };
-  });
-}
-export async function supplierConfirmAvailability(params: {
-  poId: string;
-  actorId: string;
-  available: boolean;
-  note?: string;
-}) {
-  return prisma.$transaction(async (tx: TxClient) => {
-    const po = await tx.purchaseOrder.findUnique({
-      where: { id: params.poId },
-      include: { lines: true },
-    });
-    if (!po) throw new AppError(404, "Purchase Order not found.");
-    if (po.status !== PurchaseOrderStatus.PENDING_SUPPLIER_CHECK) {
-      throw new AppError(409, "Order is not awaiting supplier availability check.");
-    }
-
-    if (params.available) {
-      return tx.purchaseOrder.update({
-        where: { id: po.id },
-        data: {
-          status: PurchaseOrderStatus.PENDING_FINANCE,
-          supplierAcknowledgedAt: new Date(),
-          supplierDispatchNote:
-            params.note || "Item available. Asking Finance & Procurement to send payment.",
-          messages: {
-            create: {
-              senderId: params.actorId,
-              message: `Supplier confirmed item IS AVAILABLE and asks to send payment. Note: ${params.note || "Ready upon payment."}`,
-            },
-          },
-        },
-      });
-    }
-
-    for (const line of po.lines) {
-      if (line.requestLineId) {
-        await tx.requestLine.update({
-          where: { id: line.requestLineId },
-          data: { quantityProcured: { decrement: line.quantityOrdered } },
-        });
-      }
-    }
-
-    return tx.purchaseOrder.update({
-      where: { id: po.id },
-      data: {
-        status: PurchaseOrderStatus.SUPPLIER_UNAVAILABLE,
-        supplierRejectedAt: new Date(),
-        supplierRejectionReason: params.note || "Requested item is not available.",
-        messages: {
-          create: {
-            senderId: params.actorId,
-            message: `SUPPLIER REJECTED (NOT AVAILABLE): ${params.note || "Requested item is not available."}`,
-          },
-        },
-      },
-    });
-  });
-}
-
-export async function supplierReportPaymentMissing(params: {
-  poId: string;
-  actorId: string;
-  note: string;
-}) {
-  const po = await prisma.purchaseOrder.findUnique({ where: { id: params.poId } });
-  if (!po) throw new AppError(404, "Purchase Order not found.");
-  if (
-    po.status !== PurchaseOrderStatus.ORDERED &&
-    po.status !== PurchaseOrderStatus.DELIVERY_REQUESTED &&
-    po.status !== PurchaseOrderStatus.SUPPLIER_DELIVERED
-  ) {
-    throw new AppError(409, `Cannot flag missing payment on PO with status ${po.status}.`);
-  }
- 
-  return prisma.purchaseOrder.update({
-    where: { id: po.id },
-    data: {
-      status: PurchaseOrderStatus.PAYMENT_UNVERIFIED,
-      
-      messages: {
-        create: {
-          senderId: params.actorId,
-          message: `SUPPLIER PAYMENT ALERT: Payment not received in supplier account! Asking Finance/Procurement to send payment. Details: ${params.note}`,
-        },
-      },
-    },
   });
 }

@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  MovementType,
-  PurchaseOrderStatus,
-  RequestStatus,
-} from "../generated/prisma/client.js";
+import { MovementType, RequestStatus } from "../generated/prisma/client.js";
 import {
   canBroadcastRequest,
   checkCollegeBudget,
@@ -11,7 +7,7 @@ import {
   evaluateRequestRouting,
 } from "./workflow.service.js";
 import {
-  assertCanPlaceOrderWithSupplier,
+  assertCanPaySupplierAfterArrival,
   validateReceiveLineQuantity,
 } from "./procurement.service.js";
 import { computeConsumableDelta } from "./stock.service.js";
@@ -58,17 +54,37 @@ describe("Full University Procurement & Inventory Workflow Rules", () => {
     ).toEqual({ remainingBudget: 400000, exceedsBudget: false });
   });
 
-  it("5. Blocks Procurement from paying supplier until Finance transfers AND Admin approves", () => {
+  it("5. Blocks Procurement from paying supplier until Storekeeper GRN, Finance transfer & Admin approval", () => {
     expect(() =>
-      assertCanPlaceOrderWithSupplier(PurchaseOrderStatus.PENDING_FINANCE, null)
-    ).toThrow(/Finance must transfer funds/);
+      assertCanPaySupplierAfterArrival({
+        hasStoreReceipt: false,
+        financeTransferredAt: new Date(),
+        adminPaymentApprovedAt: new Date(),
+      })
+    ).toThrow(/Storekeeper/);
 
     expect(() =>
-      assertCanPlaceOrderWithSupplier(PurchaseOrderStatus.FUNDS_TRANSFERRED, null)
+      assertCanPaySupplierAfterArrival({
+        hasStoreReceipt: true,
+        financeTransferredAt: null,
+        adminPaymentApprovedAt: new Date(),
+      })
+    ).toThrow(/Finance must transfer/);
+
+    expect(() =>
+      assertCanPaySupplierAfterArrival({
+        hasStoreReceipt: true,
+        financeTransferredAt: new Date(),
+        adminPaymentApprovedAt: null,
+      })
     ).toThrow(/Admin Approval/);
 
     expect(() =>
-      assertCanPlaceOrderWithSupplier(PurchaseOrderStatus.FUNDS_TRANSFERRED, new Date())
+      assertCanPaySupplierAfterArrival({
+        hasStoreReceipt: true,
+        financeTransferredAt: new Date(),
+        adminPaymentApprovedAt: new Date(),
+      })
     ).not.toThrow();
   });
 

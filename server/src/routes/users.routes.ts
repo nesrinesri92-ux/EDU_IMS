@@ -92,9 +92,10 @@ router.get("/", async (_req, res, next) => {
         collegeId: true,
         departmentId: true,
         supplierId: true,
-        college: { select: { id: true, code: true, name: true } },
+        college: { select: { id: true, code: true, name: true , createdAt: true} },
         department: { select: { id: true, code: true, name: true } },
         supplier: { select: { id: true, name: true } },
+       
       },
     });
     res.json({ users });
