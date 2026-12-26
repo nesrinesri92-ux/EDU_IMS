@@ -1,8 +1,20 @@
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
-import { Eye, EyeOff, Lock, LogIn, ShieldCheck, TriangleAlert } from "lucide-react";
+import {
+  Clock,
+  Eye,
+  EyeOff,
+  Globe,
+  Lock,
+  LogIn,
+  Mail,
+  MapPin,
+  ShieldCheck,
+  TriangleAlert,
+} from "lucide-react";
 import { useAuth } from "../context/AuthContext";
-import { CampusCard, CoeEmblem, EduOfficialCrest } from "../components/EduEmblems";
-
+ 
+import { EduLogoImage } from "../components/EduEmblems";
+ 
 export default function LoginPage() {
   const { login, logoutReason } = useAuth();
   const [username, setUsername] = useState("");
@@ -12,11 +24,12 @@ export default function LoginPage() {
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-
   useEffect(() => {
     fetch("/api/auth/branding")
       .then((r) => r.json())
-      .then((b) => setLogoUrl(b.logoUrl || null))
+      .then((b) => {
+        if (b.logoUrl) setLogoUrl(b.logoUrl);
+      })
       .catch(() => {});
   }, []);
 
@@ -48,79 +61,147 @@ export default function LoginPage() {
         background: "#0D1B2A",
       }}
     >
-      {/* Left Hero Showcase */}
+      {/* Left Hero Panel: Harmonized Navy, Sky-Blue, White & Gold Defence Theme */}
       <div
         style={{
-          background: "linear-gradient(155deg, #0D1B2A 0%, #1A73E8 125%)",
-          color: "#fff",
-          padding: "40px 44px",
+          background: "linear-gradient(155deg, #0D1B2A 0%, #1E3A8A 62%, #0284C7 130%)",
+          color: "#FFFFFF",
+          padding: "36px 42px",
           display: "flex",
           flexDirection: "column",
           justifyContent: "space-between",
-          gap: 24,
+          gap: 20,
         }}
       >
-        <div>
-          <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 18 }}>
-            {logoUrl ? (
-              <img
-                src={logoUrl}
-                alt="EDU Logo"
-                onError={() => setLogoUrl(null)}
-                style={{ width: 60, height: 60, objectFit: "contain", borderRadius: 10, background: "#fff", padding: 4 }}
-              />
-            ) : (
-              <EduOfficialCrest size={60} />
-            )}
-            <div>
-              <div style={{ fontSize: 12, color: "#F1C40F", fontWeight: 700, letterSpacing: "0.06em" }}>
-                EDU • BISHOFTU • EST. 2001
+        <div style={{ display: "grid", gap: 18 }}>
+          {/* Official White University Header Card */}
+          <div
+            style={{
+              background: "#FFFFFF",
+              borderRadius: 14,
+              padding: "14px 18px",
+              display: "flex",
+              alignItems: "center",
+              gap: 16,
+              borderBottom: "4px solid #F1C40F",
+              boxShadow: "0 12px 28px rgba(0, 0, 0, 0.25)",
+            }}
+          >
+           < EduLogoImage size={66} customUrl={logoUrl} />
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 15, fontWeight: 700, color: "#0D1B2A", lineHeight: 1.2 }}>
+                የኢትዮጵያ መከላከያ ዩኒቨርሲቲ
               </div>
-              <h1 style={{ fontSize: 24, margin: "4px 0 0", color: "#fff" }}>
-                EDU Inventory and Procurement Management System
-              </h1>
+              <div
+                style={{
+                  fontSize: 21,
+                  fontWeight: 800,
+                  marginTop: 2,
+                  background: "linear-gradient(90deg, #1E3A8A 0%, #1A73E8 65%, #785A46 100%)",
+                  WebkitBackgroundClip: "text",
+                  WebkitTextFillColor: "transparent",
+                }}
+              >
+                Ethiopian Defence University
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4 }}>
+                <span style={{ width: 26, height: 2, background: "#E67E22" }} />
+                <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.07em", color: "#4F5B67" }}>
+                  KNOWLEDGE, LIFE TO OUR MOTHERLAND
+                </span>
+              </div>
             </div>
           </div>
 
-          <p style={{ color: "#E5E7EB", fontSize: 14, lineHeight: 1.65, maxWidth: 540 }}>
-            Ethiopian Defence University unified platform for departmental requisitions, multi-level approvals, central store inventory control, college budget governance, and supplier order management.
-          </p>
+          {/* Gate Monument Visual Frame (uses /campus/edu-gate.jpg if saved locally, else clean styled monument) */}
+          <div
+            style={{
+              borderRadius: 14,
+              overflow: "hidden",
+              border: "2px solid rgba(255, 255, 255, 0.24)",
+              boxShadow: "0 12px 30px rgba(13, 27, 42, 0.35)",
+              background: "linear-gradient(180deg, #38BDF8 0%, #BAE6FD 55%, #1E8449 100%)",
+              position: "relative",
+            }}
+          >
+            
+          </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(155px, 1fr))", gap: 10, marginTop: 24 }}>
-            <CampusCard imageSrc="/campus/main-campus.jpg" title="Main Campus" subtitle="Bishoftu Headquarters" accent="#1A73E8" />
-            <CampusCard imageSrc="/campus/coe-building.jpg" title="College of Engineering" subtitle="Technology & Labs" accent="#E74C3C" />
-            <CampusCard imageSrc="/campus/cbss-building.jpg" title="Business & Social" subtitle="Twin Academic Blocks" accent="#1ABC9C" />
-            <CampusCard imageSrc="/campus/ird-campus.jpg" title="Research & Dev (IRD)" subtitle="Innovation Centers" accent="#F1C40F" />
+          {/* System Heading */}
+          <div>
+             
+            <h1 style={{ fontSize: 23, margin: 0, color: "#FFFFFF", lineHeight: 1.25 }}>
+              EDU Inventory and Procurement Management System
+            </h1>
+          </div>
+
+          {/* Official Intro & Contact Strip */}
+          <div
+            style={{
+              background: "rgba(13, 27, 42, 0.55)",
+              border: "1px solid rgba(255, 255, 255, 0.16)",
+              borderRadius: 12,
+              padding: "14px 18px",
+              display: "grid",
+              gap: 8,
+              fontSize: 13,
+              color: "#E5E7EB",
+            }}
+          >
+            <div style={{ fontSize: 12, fontWeight: 700, color: "#F1C40F" }}>
+              Established in 1993 (Initial Name: College of Engineering)
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px 18px", fontSize: 12.5 }}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <MapPin size={14} color="#7DD3FC" /> Bishoftu, Ethiopia
+              </span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <Mail size={14} color="#7DD3FC" /> office@etdu.edu.et
+              </span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <Globe size={14} color="#7DD3FC" /> etdu.edu.et
+              </span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "#2ECC71", fontWeight: 600 }}>
+                <Clock size={14} /> Always open
+              </span>
+            </div>
           </div>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 12, paddingTop: 16, borderTop: "1px solid rgba(255,255,255,0.16)", fontSize: 12, color: "#CBD5E1" }}>
-          <CoeEmblem size={34} />
-          <span>Role-Based Access Control • Double-Entry Ledger • Pay-On-Delivery Verification</span>
+        <div style={{ paddingTop: 12, borderTop: "1px solid rgba(255,255,255,0.16)", fontSize: 12, color: "#CBD5E1" }}>
+          Role-Based Access Control • Double-Entry Stock Ledger • Pay-On-Delivery Workflow
         </div>
       </div>
 
-      {/* Right Sign-In Panel */}
-      <div style={{ display: "grid", placeItems: "center", background: "#F9FAFB", padding: 24 }}>
+      {/* Right Panel: Clean High-Contrast Sign-In Card */}
+      <div
+        style={{
+          display: "grid",
+          placeItems: "center",
+          background: "linear-gradient(180deg, #EFF6FF 0%, #F9FAFB 100%)",
+          padding: 24,
+        }}
+      >
         <div
           className="modal-card"
           style={{
             maxWidth: 440,
             padding: 32,
-            boxShadow: "0 16px 40px rgba(13, 27, 42, 0.1)",
+            borderTop: "4px solid #1A73E8",
+            boxShadow: "0 18px 44px rgba(13, 27, 42, 0.12)",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
-            <span style={{ width: 38, height: 38, borderRadius: 10, background: "#EFF6FF", color: "#1A73E8", display: "grid", placeItems: "center" }}>
-              <Lock size={19} />
+          <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 8 }}>
+            <span style={{ width: 42, height: 42, borderRadius: 10, background: "#0D1B2A", color: "#F1C40F", display: "grid", placeItems: "center" }}>
+              <Lock size={20} />
             </span>
             <div>
-              <h2 style={{ margin: 0, fontSize: 20 }}>Authorized Portal Sign In</h2>
-              <div style={{ fontSize: 12, color: "#6B7280" }}>EDU Inventory & Procurement System</div>
+              <h2 style={{ margin: 0, fontSize: 20, color: "#0D1B2A" }}>Authorized Portal Sign In</h2>
+              <div style={{ fontSize: 12, color: "#4F5B67" }}>EDU Inventory & Procurement System</div>
             </div>
           </div>
 
-          <p style={{ color: "#4F5B67", fontSize: 13, marginTop: 12, marginBottom: 18 }}>
+          <p style={{ color: "#4F5B67", fontSize: 13, marginTop: 10, marginBottom: 18 }}>
             Sign in with your assigned university or registered supplier credentials.
           </p>
 
@@ -182,8 +263,8 @@ export default function LoginPage() {
               type="submit"
               disabled={submitting}
               style={{
-                padding: "11px 16px",
-                background: "#1A73E8",
+                padding: "12px 16px",
+                background: "linear-gradient(90deg, #0D1B2A 0%, #1A73E8 100%)",
                 color: "#fff",
                 border: "none",
                 fontWeight: 600,
@@ -201,7 +282,7 @@ export default function LoginPage() {
             <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
               <ShieldCheck size={14} color="#1E8449" /> HttpOnly Session & 5-Attempt Lockout
             </span>
-            <span>See README.md for credentials</span>
+            
           </div>
         </div>
       </div>

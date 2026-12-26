@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { Download, RefreshCw } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
-import { CoeEmblem, EduOfficialCrest } from "../components/EduEmblems";
 import ShimmerLoader from "../components/ShimmerLoader";
 import {
   HorizontalCostBars,
@@ -11,7 +10,7 @@ import {
   PieBreakdownChart,
   TreemapStrip,
 } from "../components/ExecutiveCharts";
-
+import { EduLogoImage } from "../components/EduEmblems";
 type DashboardTarget =
   | "requests"
   | "procurement"
@@ -74,7 +73,6 @@ export default function DashboardPage({
   const { user } = useAuth();
   const [data, setData] = useState<DashboardResponse | null>(null);
   const [err, setErr] = useState<string | null>(null);
-
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [collegeIdFilter, setCollegeIdFilter] = useState("");
@@ -130,9 +128,10 @@ export default function DashboardPage({
           gap: 14,
           boxShadow: "0 8px 24px rgba(13, 27, 42, 0.16)",
         }}
-      >
+      > 
         <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-          <EduOfficialCrest size={52} />
+       <EduLogoImage size={52} />
+         
           <div>
             <div style={{ fontSize: 11, color: "#F1C40F", fontWeight: 700, letterSpacing: "0.06em" }}>
                   EDU INVENTORY AND PROCUREMENT MANAGEMENT SYSTEM • BISHOFTU
@@ -154,7 +153,7 @@ export default function DashboardPage({
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          <CoeEmblem size={38} />
+         
           {(isStaff || isDeptHead) && (
             <button onClick={() => onNavigate("requests")} style={{ background: "#F1C40F", color: "#0D1B2A", border: "none", fontWeight: 700 }}>
               + New Request
@@ -165,7 +164,7 @@ export default function DashboardPage({
           </button>
         </div>
       </div>
-
+ 
       {/* Role-Respective Analytics Dashboard */}
       {analytics && (
         <section style={{ display: "grid", gap: 16, marginBottom: 22 }}>

@@ -9,7 +9,7 @@ import { ToastProvider } from "./context/ToastContext";
 import { ModalProvider } from "./context/ModalContext";
 import { apiFetch } from "./lib/api";
 import UserAvatar from "./components/UserAvatar";
-import { EduOfficialCrest } from "./components/EduEmblems";
+ 
 import ShimmerLoader from "./components/ShimmerLoader";
 import AppModal from "./components/AppModal";
 import LoginPage from "./pages/LoginPage";
@@ -26,7 +26,7 @@ import AdminUsersPage from "./pages/AdminUsersPage";
 import AdminOrgPage from "./pages/AdminOrgPage";
 import AuditLogPage from "./pages/AuditLogPage";
 import AccountPage from "./pages/AccountPage";
-
+import { EduLogoImage } from "./components/EduEmblems";
 type Tab =
   | "home" | "catalogue" | "assets" | "maintenance" | "requests"
   | "procurement" | "finance" | "supplierPortal" | "ledger"
@@ -65,7 +65,7 @@ function Workspace() {
   const [allNotifications, setAllNotifications] = useState<AppNotification[]>([]);
   const [bellOpen, setBellOpen] = useState(false);
   const [universityName, setUniversityName] = useState("EDU Inventory & Procurement");
-  const [logoUrl, setLogoUrl] = useState<string | null>(null);
+const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const storageKey = `seen_notifs_${user?.id ?? "anon"}`;
@@ -106,6 +106,7 @@ function Workspace() {
     fetch("/api/auth/branding")
       .then((r) => r.json())
       .then((b) => {
+        if (b.logoUrl) setLogoUrl(b.logoUrl);
         if (b.universityName && b.universityName !== "University Inventory System") {
           setUniversityName(b.universityName);
         }
@@ -128,6 +129,7 @@ function Workspace() {
         e.preventDefault();
         searchInputRef.current?.focus();
       }
+      
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -199,16 +201,7 @@ function Workspace() {
         }}
       >  
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 18 }}>
-          {logoUrl ? (
-            <img
-              src={logoUrl}
-              alt="EDU Logo"
-              onError={() => setLogoUrl(null)}
-              style={{ width: 38, height: 38, objectFit: "contain", borderRadius: 8, background: "#fff", padding: 2, flexShrink: 0 }}
-            />
-          ) : (
-            <span style={{ flexShrink: 0 }}><EduOfficialCrest size={38} /></span>
-          )}
+          <EduLogoImage size={38} customUrl={logoUrl} />
          {!sidebarCollapsed && (
          <div style={{ overflow: "hidden" }}>
            <div style={{ fontSize: 10, color: "#F1C40F", fontWeight: 700, letterSpacing: "0.05em" }}>Ethiopia Defense University</div>
@@ -285,10 +278,10 @@ function Workspace() {
               onClick={() => setSidebarCollapsed((c) => !c)}
               title="Toggle Sidebar"
               style={{ background: "#162638", borderColor: "#334155", color: "#fff", padding: "6px 9px", display: "inline-flex", alignItems: "center" }}
-            >
+            >  
               <Menu size={16} />
             </button>
-
+              <EduLogoImage size={38} customUrl={logoUrl} />
             <strong style={{ color: "#FFFFFF", fontSize: 13 }}>
               {user.supplier
                 ? `Vendor Portal • ${user.supplier.name}`
