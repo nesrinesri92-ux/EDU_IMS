@@ -54,7 +54,7 @@ describe("Full University Procurement & Inventory Workflow Rules", () => {
     ).toEqual({ remainingBudget: 400000, exceedsBudget: false });
   });
 
-  it("5. Blocks Procurement from paying supplier until goods arrive, Finance transfers & Admin approves", () => {
+  it("5. Blocks Procurement from paying supplier until goods arrive, Admin approves & Finance transfers", () => {
     expect(() =>
       assertCanPaySupplierAfterArrival({
         hasStoreReceipt: false,

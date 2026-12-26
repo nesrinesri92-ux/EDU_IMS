@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  assertCanFinanceTransfer,
   assertCanPaySupplierAfterArrival,
   validateReceiveLineQuantity,
 } from "./procurement.service.js";
@@ -26,7 +27,17 @@ describe("Procurement Pay-On-Delivery & Receiving Rules", () => {
     ).toThrow(/Cannot receive more than remaining/);
   });
 
-  it("blocks paying supplier until Storekeeper receives goods, Finance transfers & Admin approves", () => {
+  it("blocks Finance transfer until Storekeeper GRN, Procurement ask, and Admin approval", () => {
+    expect(() =>
+      assertCanFinanceTransfer({ hasStoreReceipt: false, procurementVerifiedReceiptAt: new Date(), adminPaymentApprovedAt: new Date() })
+    ).toThrow(/Storekeeper GRN/);
+
+    expect(() =>
+      assertCanFinanceTransfer({ hasStoreReceipt: true, procurementVerifiedReceiptAt: new Date(), adminPaymentApprovedAt: null })
+    ).toThrow(/Admin must approve/);
+  });
+
+  it("blocks paying supplier until Storekeeper receives goods, Admin approves & Finance transfers", () => {
     expect(() =>
       assertCanPaySupplierAfterArrival({
         hasStoreReceipt: false,

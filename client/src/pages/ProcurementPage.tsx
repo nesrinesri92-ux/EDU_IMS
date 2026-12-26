@@ -245,10 +245,10 @@ export default function ProcurementPage() {
     }
   };
 
-  const askAdminPaymentApproval = async (poId: string) => {
+  const askFinanceForPayment = async (poId: string) => {
     try {
-      await apiFetch(`/api/procurement/orders/${poId}/ask-admin-payment`, { method: "POST" });
-      toast.success("Asked Finance & Admin to approve payment (after Storekeeper receipt).");
+      await apiFetch(`/api/procurement/orders/${poId}/ask-finance`, { method: "POST" });
+      toast.success("Asked Finance for payment (after Storekeeper GRN).");
       flashPo(poId);
       await loadAll();
     } catch (error) {
@@ -260,7 +260,7 @@ export default function ProcurementPage() {
     let reason: string | undefined;
     if (!approve) {
       const res = await modal.prompt({
-        title: "Reject Supplier Payment Request",
+        title: "Reject Finance Transfer Request",
         tone: "danger",
         confirmLabel: "Reject",
         fields: [{ name: "reason", label: "Rejection Reason", type: "textarea", required: true }],
@@ -273,7 +273,7 @@ export default function ProcurementPage() {
         method: "POST",
         body: JSON.stringify({ approve, reason }),
       });
-      toast.success(approve ? "Approved Procurement to pay supplier!" : "Payment approval rejected.");
+      toast.success(approve ? "Approved Finance to transfer funds!" : "Transfer request rejected.");
       flashPo(poId);
       await loadAll();
     } catch (error) {
@@ -520,7 +520,7 @@ export default function ProcurementPage() {
       )}
 
       <section style={{ marginBottom: 26 }}>
-        <h3>{isStoreOnly ? "Physical Deliveries to Receive" : "Purchase Orders & Post-Delivery Payments"}</h3>
+        <h3>{isStoreOnly ? "Physical Deliveries to Receive" : "Purchase Orders & 1-by-1 Payment Chain"}</h3>
         <table>
           <thead>
             <tr>
@@ -578,28 +578,36 @@ export default function ProcurementPage() {
                       </button>
                     )}
 
-                    {canProcure && po.receipts.length > 0 && !po.adminPaymentRequestedAt && !po.supplierPaidAt && (
-                      <button onClick={() => askAdminPaymentApproval(po.id)} style={{ whiteSpace: "nowrap", background: "#E67E22", color: "#fff", border: "none" }}>
-                        Ask Finance & Admin to Pay
+                    {canProcure && po.receipts.length > 0 && !po.procurementVerifiedReceiptAt && !po.supplierPaidAt && (
+                      <button onClick={() => askFinanceForPayment(po.id)} style={{ whiteSpace: "nowrap", background: "#E67E22", color: "#fff", border: "none" }}>
+                        Ask Finance for Payment
                       </button>
+                    )}
+
+                    {po.receipts.length > 0 && po.procurementVerifiedReceiptAt && !po.adminPaymentRequestedAt && !po.supplierPaidAt && (
+                      <span style={{ fontSize: 12, color: "#1E40AF", fontWeight: 600 }}>Waiting Finance → Ask Admin</span>
                     )}
 
                     {po.receipts.length > 0 && po.adminPaymentRequestedAt && !po.adminPaymentApprovedAt && (
                       isAdminApprover ? (
                         <>
                           <button onClick={() => adminApprovePayment(po.id, true)} style={{ whiteSpace: "nowrap", background: "#1E8449", color: "#fff", border: "none" }}>
-                            ✓ Approve Pay Supplier
+                            ✓ Approve Finance Transfer
                           </button>
                           <button onClick={() => adminApprovePayment(po.id, false)} style={{ whiteSpace: "nowrap", background: "#E74C3C", color: "#fff", border: "none" }}>
                             ✕ Reject
                           </button>
                         </>
                       ) : (
-                        <span style={{ fontSize: 12, color: "#713F12", fontWeight: 600 }}>Waiting Finance / Admin</span>
+                        <span style={{ fontSize: 12, color: "#713F12", fontWeight: 600 }}>Waiting Admin Approval</span>
                       )
                     )}
 
-                    {canProcure && po.receipts.length > 0 && po.financeTransferredAt && po.adminPaymentApprovedAt && !po.supplierPaidAt && (
+                    {po.adminPaymentApprovedAt && !po.financeTransferredAt && (
+                      <span style={{ fontSize: 12, color: "#115E59", fontWeight: 600 }}>Waiting Finance Transfer</span>
+                    )}
+
+                    {canProcure && po.financeTransferredAt && !po.supplierPaidAt && (
                       <button onClick={() => paySupplier(po.id)} style={{ whiteSpace: "nowrap", background: "#1A73E8", color: "#fff", border: "none" }}>
                         ✓ Pay Supplier
                       </button>
@@ -651,7 +659,6 @@ export default function ProcurementPage() {
         </section>
       )}
 
-      {/* Add Supplier Popup Modal */}
       {showSupplierModal && (
         <AppModal
           title="Add External Supplier"
@@ -673,7 +680,6 @@ export default function ProcurementPage() {
         </AppModal>
       )}
 
-      {/* Order Messages Popup Modal */}
       {openMsgPo && !isStoreOnly && (
         <AppModal
           title={`Order Messages — ${openMsgPo.poNumber}`}
@@ -706,7 +712,6 @@ export default function ProcurementPage() {
         </AppModal>
       )}
 
-      {/* Goods Receiving Popup Modal */}
       {receivingPo && (
         <AppModal
           title={`Receive Delivery — ${receivingPo.poNumber}`}

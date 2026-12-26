@@ -21,7 +21,9 @@ interface PendingPoRow {
   status: string;
   totalCost: number;
   createdAt: string;
+  procurementVerifiedReceiptAt?: string | null;
   adminPaymentRequestedAt?: string | null;
+  adminPaymentApprovedAt?: string | null;
   financeTransferredAt?: string | null;
   financeTransferRef: string | null;
   supplier: { id: string; name: string; cityRegion: string | null };
@@ -103,18 +105,28 @@ export default function FinancePage() {
     }
   };
 
+  const askAdminApproval = async (po: PendingPoRow) => {
+    try {
+      await apiFetch(`/api/procurement/orders/${po.id}/finance-ask-admin`, { method: "POST" });
+      toast.success(`Asked Admin approval to transfer funds for ${po.poNumber}.`);
+      await loadAll();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed");
+    }
+  };
+
   const demoTransferFunds = async (po: PendingPoRow) => {
     const linkedCollegeId =
       po.lines.find((l) => l.requestLine?.request.collegeId)?.requestLine?.request.collegeId ??
       colleges[0]?.id ??
       null;
     const res = await modal.prompt({
-      title: `Transfer Funds (After Store GRN) — ${po.poNumber}`,
-      message: `Goods arrived in store. Transfer ${po.totalCost.toLocaleString()} ETB to Procurement for ${po.supplier.name}.`,
+      title: `Transfer Funds to Procurement — ${po.poNumber}`,
+      message: `Admin approved & Storekeeper GRN verified. Transfer ${po.totalCost.toLocaleString()} ETB to Procurement for ${po.supplier.name}.`,
       tone: "primary",
       confirmLabel: "Confirm Transfer to Procurement",
       fields: [
-        { name: "note", label: "Transfer Reference Note", defaultValue: "Verified Storekeeper GRN — funds transferred to Procurement", required: true },
+        { name: "note", label: "Transfer Reference Note", defaultValue: "Approved by Admin — funds transferred to Procurement", required: true },
       ],
     });
     if (!res) return;
@@ -137,7 +149,12 @@ export default function FinancePage() {
   if (loading) return <ShimmerLoader rows={4} />;
 
   const pendingFinancePos = orders
-    .filter((o) => (o.receipts?.length ?? 0) > 0 && Boolean(o.adminPaymentRequestedAt) && !o.financeTransferredAt)
+    .filter(
+      (o) =>
+        (o.receipts?.length ?? 0) > 0 &&
+        Boolean(o.procurementVerifiedReceiptAt) &&
+        !o.financeTransferredAt
+    )
     .sort((a, b) =>
       sortOrder === "desc"
         ? new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
@@ -195,9 +212,9 @@ export default function FinancePage() {
       </div>
 
       <section style={{ marginBottom: 26 }}>
-        <h3>Orders Received by Storekeeper & Awaiting Finance Transfer ({pendingFinancePos.length})</h3>
+        <h3>Orders Requested by Procurement (1-by-1: Ask Admin → Transfer Funds) ({pendingFinancePos.length})</h3>
         {pendingFinancePos.length === 0 ? (
-          <p style={{ color: "#6B7280", fontSize: 14 }}>No arrived orders waiting for Finance funds transfer.</p>
+          <p style={{ color: "#6B7280", fontSize: 14 }}>No arrived orders waiting for Finance right now.</p>
         ) : (
           <table>
             <thead>
@@ -223,12 +240,22 @@ export default function FinancePage() {
                   <td><StatusBadge status={po.status} /></td>
                   {canTransfer && (
                     <td>
-                      <button
-                        onClick={() => demoTransferFunds(po)}
-                        style={{ background: "#1A73E8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 6 }}
-                      >
-                        <CheckCircle2 size={14} /> Transfer Funds to Procurement
-                      </button>
+                      {!po.adminPaymentRequestedAt && (
+                        <button onClick={() => askAdminApproval(po)} style={{ background: "#E67E22", color: "#fff", border: "none" }}>
+                          Ask Admin Approval
+                        </button>
+                      )}
+                      {po.adminPaymentRequestedAt && !po.adminPaymentApprovedAt && (
+                        <span style={{ fontSize: 12, color: "#713F12", fontWeight: 600 }}>Waiting Admin Approval</span>
+                      )}
+                      {po.adminPaymentApprovedAt && (
+                        <button
+                          onClick={() => demoTransferFunds(po)}
+                          style={{ background: "#1A73E8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 6 }}
+                        >
+                          <CheckCircle2 size={14} /> Transfer Funds to Procurement
+                        </button>
+                      )}
                     </td>
                   )}
                 </tr>

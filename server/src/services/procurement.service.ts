@@ -29,6 +29,19 @@ export function validateReceiveLineQuantity(params: {
   return remaining - params.quantityGoodNow;
 }
 
+export function assertCanFinanceTransfer(params: {
+  hasStoreReceipt: boolean;
+  procurementVerifiedReceiptAt?: Date | null;
+  adminPaymentApprovedAt?: Date | null;
+}) {
+  if (!params.hasStoreReceipt || !params.procurementVerifiedReceiptAt) {
+    throw new AppError(409, "Storekeeper GRN and Procurement request are required first.");
+  }
+  if (!params.adminPaymentApprovedAt) {
+    throw new AppError(409, "Admin must approve Finance before funds can be transferred.");
+  }
+}
+
 export function assertCanPaySupplierAfterArrival(params: {
   hasStoreReceipt: boolean;
   financeTransferredAt?: Date | null;
@@ -40,16 +53,13 @@ export function assertCanPaySupplierAfterArrival(params: {
       "Goods must arrive at Central Store and be received by the Storekeeper before paying the supplier."
     );
   }
+  if (!params.adminPaymentApprovedAt) {
+    throw new AppError(409, "Admin Approval is required before paying the supplier.");
+  }
   if (!params.financeTransferredAt) {
     throw new AppError(
       409,
       "Finance must transfer funds to Procurement before paying the supplier."
-    );
-  }
-  if (!params.adminPaymentApprovedAt) {
-    throw new AppError(
-      409,
-      "Procurement must get Admin Approval before paying the supplier."
     );
   }
 }
@@ -181,35 +191,91 @@ export async function createPurchaseOrder(params: {
   });
 }
 
-export async function requestPaymentAfterStoreReceipt(poId: string, actorId: string) {
+// Step 5: Procurement verifies Storekeeper GRN & asks Finance
+export async function procurementAskFinanceForPayment(poId: string, actorId: string) {
   const po = await prisma.purchaseOrder.findUnique({
     where: { id: poId },
     include: { receipts: true },
   });
   if (!po) throw new AppError(404, "Purchase Order not found.");
   if (po.receipts.length === 0) {
-    throw new AppError(
-      409,
-      "Cannot request payment yet — Storekeeper must receive the goods into store first."
-    );
+    throw new AppError(409, "Storekeeper must receive the goods into store first.");
   }
 
   return prisma.purchaseOrder.update({
     where: { id: po.id },
     data: {
-      procurementVerifiedReceiptAt: po.procurementVerifiedReceiptAt ?? new Date(),
-      procurementVerifiedReceiptById: po.procurementVerifiedReceiptById ?? actorId,
-      adminPaymentRequestedAt: new Date(),
+      procurementVerifiedReceiptAt: new Date(),
+      procurementVerifiedReceiptById: actorId,
       messages: {
         create: {
           senderId: actorId,
-          message: `Storekeeper received goods (${po.receipts[0].receiptNumber}). Procurement asked Finance & Admin to approve payment for ${po.poNumber}.`,
+          message: `Storekeeper received goods (${po.receipts[0].receiptNumber}). Procurement requested payment from Finance for ${po.poNumber}.`,
         },
       },
     },
   });
 }
 
+// Step 6: Finance checks budget & asks Admin Approval
+export async function financeAskAdminApproval(poId: string, financeUserId: string) {
+  const po = await prisma.purchaseOrder.findUnique({
+    where: { id: poId },
+    include: { receipts: true },
+  });
+  if (!po) throw new AppError(404, "Purchase Order not found.");
+  if (po.receipts.length === 0 || !po.procurementVerifiedReceiptAt) {
+    throw new AppError(409, "Procurement must ask Finance after Storekeeper GRN first.");
+  }
+
+  return prisma.purchaseOrder.update({
+    where: { id: po.id },
+    data: {
+      adminPaymentRequestedAt: new Date(),
+      messages: {
+        create: {
+          senderId: financeUserId,
+          message: `Finance checked budget and asked Admin approval to transfer funds for ${po.poNumber}.`,
+        },
+      },
+    },
+  });
+}
+
+// Step 7: Admin Approves or Rejects Finance Transfer
+export async function adminDecidePoPayment(
+  poId: string,
+  adminId: string,
+  approve: boolean,
+  reason?: string
+) {
+  const po = await prisma.purchaseOrder.findUnique({
+    where: { id: poId },
+    include: { receipts: true },
+  });
+  if (!po) throw new AppError(404, "Purchase Order not found.");
+  if (po.receipts.length === 0 || !po.adminPaymentRequestedAt) {
+    throw new AppError(409, "Finance must ask Admin approval first.");
+  }
+
+  return prisma.purchaseOrder.update({
+    where: { id: po.id },
+    data: {
+      adminPaymentApprovedAt: approve ? new Date() : null,
+      ...(approve ? {} : { adminPaymentRequestedAt: null }),
+      messages: {
+        create: {
+          senderId: adminId,
+          message: approve
+            ? `Admin APPROVED Finance to transfer funds to Procurement for ${po.poNumber}.`
+            : `Admin REJECTED Finance transfer request: ${reason || "Rejected by Admin"}`,
+        },
+      },
+    },
+  });
+}
+
+// Step 8: Finance Transfers Funds to Procurement
 export async function transferFundsByFinance(params: {
   poId: string;
   financeUserId: string;
@@ -226,15 +292,13 @@ export async function transferFundsByFinance(params: {
       },
     });
     if (!po) throw new AppError(404, "Purchase Order not found.");
-    if (po.receipts.length === 0) {
-      throw new AppError(
-        409,
-        "Cannot transfer funds before goods arrive and are received by Storekeeper."
-      );
-    }
-    if (!po.adminPaymentRequestedAt) {
-      throw new AppError(409, "Procurement must request payment after Storekeeper receipt first.");
-    }
+
+    assertCanFinanceTransfer({
+      hasStoreReceipt: po.receipts.length > 0,
+      procurementVerifiedReceiptAt: po.procurementVerifiedReceiptAt,
+      adminPaymentApprovedAt: po.adminPaymentApprovedAt,
+    });
+
     if (po.financeTransferredAt) {
       throw new AppError(409, "Funds have already been transferred for this PO.");
     }
@@ -275,7 +339,7 @@ export async function transferFundsByFinance(params: {
         transactionNumber: txnNum,
         type: TransactionType.PO_PAYMENT,
         amount: poAmount.toFixed(2),
-        description: `Transfer to Procurement ${transferRef} (after Store GRN) for ${po.poNumber} -> ${po.supplier.name}`,
+        description: `Transfer to Procurement ${transferRef} (after Store GRN & Admin Approval) for ${po.poNumber} -> ${po.supplier.name}`,
         collegeId: inferredCollegeId,
         supplierId: po.supplierId,
         purchaseOrderId: po.id,
@@ -302,38 +366,7 @@ export async function transferFundsByFinance(params: {
   });
 }
 
-export async function adminDecidePoPayment(
-  poId: string,
-  adminId: string,
-  approve: boolean,
-  reason?: string
-) {
-  const po = await prisma.purchaseOrder.findUnique({
-    where: { id: poId },
-    include: { receipts: true },
-  });
-  if (!po) throw new AppError(404, "Purchase Order not found.");
-  if (po.receipts.length === 0 || !po.adminPaymentRequestedAt) {
-    throw new AppError(409, "Storekeeper receipt and Procurement request are required first.");
-  }
-
-  return prisma.purchaseOrder.update({
-    where: { id: po.id },
-    data: {
-      adminPaymentApprovedAt: approve ? new Date() : null,
-      ...(approve ? {} : { adminPaymentRequestedAt: null }),
-      messages: {
-        create: {
-          senderId: adminId,
-          message: approve
-            ? `Admin APPROVED Procurement to pay supplier for ${po.poNumber}.`
-            : `Admin REJECTED supplier payment: ${reason || "Rejected by Admin"}`,
-        },
-      },
-    },
-  });
-}
-
+// Step 9: Procurement Pays Supplier
 export async function paySupplierAfterDelivery(poId: string, actorId: string) {
   const po = await prisma.purchaseOrder.findUnique({
     where: { id: poId },

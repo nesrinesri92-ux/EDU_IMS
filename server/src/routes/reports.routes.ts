@@ -264,7 +264,6 @@ router.get("/dashboard", async (req, res, next) => {
           supplier: { select: { name: true } },
           receipts: { select: { id: true } },
           lines: { include: { item: { select: { name: true, unit: true } } } },
-          
         },
         orderBy: { createdAt: "desc" },
       }),
@@ -283,7 +282,11 @@ router.get("/dashboard", async (req, res, next) => {
           sender: { role: Role.SUPPLIER },
           purchaseOrder: {
             status: {
-              notIn: [PurchaseOrderStatus.CANCELLED, PurchaseOrderStatus.SUPPLIER_REJECTED],
+              notIn: [
+                PurchaseOrderStatus.RECEIVED,
+                PurchaseOrderStatus.CANCELLED,
+                PurchaseOrderStatus.SUPPLIER_REJECTED,
+              ],
             },
           },
         },
@@ -297,7 +300,7 @@ router.get("/dashboard", async (req, res, next) => {
         ? prisma.stockMovement.findMany({ orderBy: { createdAt: "desc" }, take: 300 })
         : Promise.resolve([]),
     ]);
- 
+
     const lowStockItems = items.filter((i) => i.currentStock <= i.reorderLevel);
 
     const hiddenUnapproved: RequestStatus[] = [
@@ -376,8 +379,8 @@ router.get("/dashboard", async (req, res, next) => {
       )) {
         notifications.push({
           id: `adm-pay-${po.id}`,
-          title: `Admin Approval Needed to Pay Supplier: ${po.poNumber}`,
-          detail: `Storekeeper received goods. Approve ${po.supplier.name} (${Number(po.totalCost).toLocaleString()} ETB).`,
+          title: `Finance Asks Approval to Transfer: ${po.poNumber}`,
+          detail: `Goods received in store. Approve ${po.supplier.name} (${Number(po.totalCost).toLocaleString()} ETB).`,
           targetTab: "procurement",
           severity: "warning",
         });
@@ -386,14 +389,25 @@ router.get("/dashboard", async (req, res, next) => {
 
     if (user.role === Role.FINANCE) {
       for (const po of purchaseOrders.filter(
-        (p) => p.receipts.length > 0 && p.adminPaymentRequestedAt && !p.financeTransferredAt
+        (p) => p.receipts.length > 0 && p.procurementVerifiedReceiptAt && !p.adminPaymentRequestedAt
       )) {
         notifications.push({
-          id: `fin-po-${po.id}`,
-          title: `Transfer Funds (Goods Received): ${po.poNumber}`,
+          id: `fin-ask-${po.id}`,
+          title: `Procurement Asks Payment (Ask Admin): ${po.poNumber}`,
           detail: `${po.supplier.name} — ${Number(po.totalCost).toLocaleString()} ETB`,
           targetTab: "finance",
           severity: "warning",
+        });
+      }
+      for (const po of purchaseOrders.filter(
+        (p) => p.adminPaymentApprovedAt && !p.financeTransferredAt
+      )) {
+        notifications.push({
+          id: `fin-trf-${po.id}`,
+          title: `Admin Approved — Transfer Funds: ${po.poNumber}`,
+          detail: `Transfer ${Number(po.totalCost).toLocaleString()} ETB to Procurement.`,
+          targetTab: "finance",
+          severity: "info",
         });
       }
       for (const po of purchaseOrders.filter(
@@ -401,19 +415,18 @@ router.get("/dashboard", async (req, res, next) => {
           p.supplierPaymentRequestedAt &&
           !p.supplierPaidAt &&
           p.status !== PurchaseOrderStatus.CANCELLED &&
-          p.status !== PurchaseOrderStatus.SUPPLIER_REJECTED  
-           
+          p.status !== PurchaseOrderStatus.SUPPLIER_REJECTED
       )) {
         notifications.push({
           id: `fin-payreq-${po.id}`,
           title: `Supplier Requests Payment: ${po.poNumber}`,
-          detail: po.paymentIssueNote || `${po.supplier.name} reports payment not received.`,
+          detail: po.paymentIssueNote || `${po.supplier.name} requests payment.`,
           targetTab: "finance",
           severity: "warning",
         });
       }
     }
-  
+
     const storeActionStatuses: RequestStatus[] = [
       RequestStatus.APPROVED_FOR_STORE,
       RequestStatus.PARTIALLY_ISSUED,
@@ -490,23 +503,23 @@ router.get("/dashboard", async (req, res, next) => {
         });
       }
       for (const po of purchaseOrders.filter(
-        (p) => p.receipts.length > 0 && !p.adminPaymentRequestedAt && !p.supplierPaidAt
+        (p) => p.receipts.length > 0 && !p.procurementVerifiedReceiptAt && !p.supplierPaidAt
       )) {
         notifications.push({
           id: `ask-fin-${po.id}`,
-          title: `Storekeeper Received ${po.poNumber} — Request Payment`,
-          detail: "Goods arrived in store. Ask Finance & Admin to approve supplier payment.",
+          title: `Storekeeper Received ${po.poNumber} — Ask Finance`,
+          detail: "Goods arrived in store. Click Ask Finance for Payment.",
           targetTab: "procurement",
           severity: "info",
         });
       }
       for (const po of purchaseOrders.filter(
-        (p) => p.financeTransferredAt && p.adminPaymentApprovedAt && !p.supplierPaidAt
+        (p) => p.financeTransferredAt && !p.supplierPaidAt
       )) {
         notifications.push({
           id: `pay-now-${po.id}`,
-          title: `Ready to Pay Supplier: ${po.poNumber}`,
-          detail: `Finance transferred (${po.financeTransferRef}) & Admin approved. Click Pay Supplier.`,
+          title: `Finance Transferred Funds — Pay Supplier: ${po.poNumber}`,
+          detail: `Ref ${po.financeTransferRef}. Click Pay Supplier.`,
           targetTab: "procurement",
           severity: "info",
         });
@@ -770,13 +783,11 @@ router.get("/dashboard", async (req, res, next) => {
         spent: qty,
         requestedValue: qty,
       }));
-
       const healthyCount = items.length - lowStockItems.length;
       const pieSlices = [
         { label: "Healthy Stock", count: healthyCount, color: "#1E8449" },
         { label: "Low Stock", count: lowStockItems.length, color: "#E74C3C" },
       ].filter((x) => x.count > 0);
-
       const movSeries = months.map(({ y, m, label }) => {
         const list = stockMovements.filter(
           (mv) => mv.createdAt.getFullYear() === y && mv.createdAt.getMonth() === m
@@ -785,7 +796,6 @@ router.get("/dashboard", async (req, res, next) => {
         const outCnt = list.filter((mv) => mv.type === MovementType.OUT || mv.type === MovementType.DAMAGE).length;
         return { month: label, approved: inCnt, rejected: outCnt, total: list.length };
       });
-
       const healthPct = items.length > 0 ? Math.round((healthyCount / items.length) * 100) : 100;
 
       roleAnalytics = {
@@ -826,7 +836,6 @@ router.get("/dashboard", async (req, res, next) => {
         spent: val,
         requestedValue: val,
       }));
-
       const openShortages = allRequests.filter(
         (r) =>
           (r.status === RequestStatus.AWAITING_PROCUREMENT ||
@@ -834,15 +843,15 @@ router.get("/dashboard", async (req, res, next) => {
             r.status === RequestStatus.ADMIN_APPROVED_FOR_PO) &&
           r.lines.some((l) => l.quantityRequested - l.quantityIssued - l.quantityProcured > 0)
       ).length;
-      const awaitingPayment = filteredPos.filter((p) => p.receipts.length > 0 && !p.supplierPaidAt).length;
+      const readyToPay = filteredPos.filter((p) => p.financeTransferredAt && !p.supplierPaidAt).length;
       const paidPos = filteredPos.filter((p) => Boolean(p.supplierPaidAt)).length;
       const totalPoVal = filteredPos.reduce((s, p) => s + Number(p.totalCost), 0);
 
       const poPie = [
         { label: "Supplier Check", count: filteredPos.filter((p) => p.status === PurchaseOrderStatus.PENDING_SUPPLIER_CHECK).length, color: "#E67E22" },
-        { label: "Ordered", count: filteredPos.filter((p) => p.status === PurchaseOrderStatus.ORDERED || p.status === PurchaseOrderStatus.DELIVERY_REQUESTED).length, color: "#9B59B6" },
-        { label: "Delivered", count: filteredPos.filter((p) => p.status === PurchaseOrderStatus.SUPPLIER_DELIVERED).length, color: "#1ABC9C" },
-        { label: "Store Received", count: filteredPos.filter((p) => p.status === PurchaseOrderStatus.RECEIVED || p.status === PurchaseOrderStatus.PARTIALLY_RECEIVED).length, color: "#1E8449" },
+        { label: "Ordered / Transit", count: filteredPos.filter((p) => p.status === PurchaseOrderStatus.ORDERED || p.status === PurchaseOrderStatus.SUPPLIER_DELIVERED).length, color: "#9B59B6" },
+        { label: "Store Received", count: filteredPos.filter((p) => p.receipts.length > 0 && !p.supplierPaidAt).length, color: "#1ABC9C" },
+        { label: "Paid to Supplier", count: paidPos, color: "#1E8449" },
       ].filter((x) => x.count > 0);
 
       const poMonthly = months.map(({ y, m, label }) => {
@@ -863,9 +872,9 @@ router.get("/dashboard", async (req, res, next) => {
         kpis: [
           { label: "Open Shortages", value: openShortages, sub: "Need Admin / PO", pct: openShortages ? 75 : 15 },
           { label: "Total POs", value: filteredPos.length, sub: "All orders", pct: 100 },
-          { label: "Awaiting Pay (Recv)", value: awaitingPayment, sub: "Goods arrived", pct: filteredPos.length ? Math.round((awaitingPayment / filteredPos.length) * 100) : 0 },
-          { label: "Paid to Supplier", value: paidPos, sub: "Settled POs", pct: filteredPos.length ? Math.round((paidPos / filteredPos.length) * 100) : 0 },
-          { label: "Total PO Spend", value: `${(totalPoVal / 1000).toFixed(1)}K`, sub: "ETB committed", pct: 80 },
+          { label: "Ready to Pay", value: readyToPay, sub: "Funds ready", pct: filteredPos.length ? Math.round((readyToPay / filteredPos.length) * 100) : 0 },
+          { label: "Paid Orders", value: paidPos, sub: "Settled after GRN", pct: filteredPos.length ? Math.round((paidPos / filteredPos.length) * 100) : 0 },
+          { label: "Total PO Spend", value: `${(totalPoVal / 1000).toFixed(1)}K`, sub: "ETB contracted", pct: 80 },
         ],
         barRows,
         pieSlices: poPie,
@@ -873,8 +882,9 @@ router.get("/dashboard", async (req, res, next) => {
         stageTreemap: [
           { label: "Shortages", count: openShortages, color: "#E67E22" },
           { label: "Supplier Check", count: filteredPos.filter((p) => p.status === PurchaseOrderStatus.PENDING_SUPPLIER_CHECK).length, color: "#312E81" },
-          { label: "Ordered", count: filteredPos.filter((p) => p.status === PurchaseOrderStatus.ORDERED).length, color: "#9B59B6" },
-          { label: "Received", count: filteredPos.filter((p) => p.status === PurchaseOrderStatus.RECEIVED).length, color: "#1E8449" },
+          { label: "Ordered", count: filteredPos.filter((p) => p.status === PurchaseOrderStatus.ORDERED || p.status === PurchaseOrderStatus.SUPPLIER_DELIVERED).length, color: "#9B59B6" },
+          { label: "Store GRN", count: filteredPos.filter((p) => p.receipts.length > 0 && !p.supplierPaidAt).length, color: "#1ABC9C" },
+          { label: "Paid", count: paidPos, color: "#1E8449" },
         ],
       };
     } else if (user.role === Role.STAFF) {
@@ -959,7 +969,7 @@ router.get("/dashboard", async (req, res, next) => {
         monthlySeries: defaultMonthly,
         stageTreemap: [
           { label: "Dept Review", count: pendingMy, color: "#F1C40F" },
-          { label: "Higher Approval", count: Math.max(0, inApprovalCount - pendingMy), color: "#4F46E5" },
+          { label: "Higher Approval", count: inApprovalCount - pendingMy, color: "#4F46E5" },
           { label: "Store / PO", count: inStoreCount + inProcCount, color: "#1A73E8" },
           { label: "Completed", count: completedReqs.length, color: "#1E8449" },
         ],
