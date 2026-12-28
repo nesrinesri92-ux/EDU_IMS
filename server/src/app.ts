@@ -21,7 +21,8 @@ import reportRoutes from "./routes/reports.routes.js";
 import uploadRoutes from "./routes/uploads.routes.js";
 import maintenanceRoutes from "./routes/maintenance.routes.js";
 import { UPLOADS_ROOT } from "./services/upload.service.js";
-
+import distributionRoutes from "./routes/distribution.routes.js";
+import efyBudgetRoutes from "./routes/efyBudgets.routes.js";
 const app = express();
 
 // 1. Core parsers & security MUST come BEFORE all routes
@@ -68,6 +69,8 @@ app.use("/api/requests", requestRoutes);
 app.use("/api/suppliers", supplierRoutes);
 app.use("/api/procurement", procurementRoutes);
 app.use("/api/reports", reportRoutes);
+app.use("/api/distribution", distributionRoutes);
+app.use("/api/efy-budgets", efyBudgetRoutes);
 app.use("/api/uploads", uploadRoutes);
 app.use("/api/maintenance", maintenanceRoutes);
 

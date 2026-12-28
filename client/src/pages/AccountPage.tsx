@@ -1,6 +1,6 @@
-import { useState, type ChangeEvent, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Check, Eye, EyeOff, Lock, ShieldCheck, UserCircle, X } from "lucide-react";
-import { apiFetch, uploadImageFile } from "../lib/api";
+import { apiFetch,   } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import UserAvatar from "../components/UserAvatar";
@@ -13,8 +13,8 @@ export default function AccountPage() {
   const [email, setEmail] = useState(user?.email ?? "");
   const [phone, setPhone] = useState(user?.phone ?? "");
   const [jobTitle, setJobTitle] = useState(user?.jobTitle ?? "");
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(user?.avatarUrl ?? null);
-  const [uploading, setUploading] = useState(false);
+  const [avatarUrl] = useState<string | null>(user?.avatarUrl ?? null);
+  const [uploading] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
 
   // Password management state
@@ -40,40 +40,8 @@ export default function AccountPage() {
     score <= 2 ? "#E74C3C" : score === 3 ? "#E67E22" : score === 4 ? "#1A73E8" : "#1E8449";
   const passwordsMatch = newPassword.length > 0 && newPassword === confirmPassword;
 
-  const handleAvatarChange = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploading(true);
-    try {
-      const url = await uploadImageFile("profiles", file);
-      setAvatarUrl(url);
-      await apiFetch("/api/auth/profile", {
-        method: "PATCH",
-        body: JSON.stringify({ fullName, email, phone, jobTitle, avatarUrl: url }),
-      });
-      await refreshUser();
-      toast.success("Profile picture updated immediately.");
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Upload failed");
-    } finally {
-      setUploading(false);
-      e.target.value = "";
-    }
-  };
+  
 
-  const removeAvatar = async () => {
-    try {
-      setAvatarUrl(null);
-      await apiFetch("/api/auth/profile", {
-        method: "PATCH",
-        body: JSON.stringify({ fullName, email, phone, jobTitle, avatarUrl: null }),
-      });
-      await refreshUser();
-      toast.success("Profile picture removed.");
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to remove picture");
-    }
-  };
 
   const saveProfile = async (e: FormEvent) => {
     e.preventDefault();
@@ -121,7 +89,7 @@ export default function AccountPage() {
     ? `${user.college?.code} • ${user.department.name}`
     : user?.college
     ? user.college.name
-    : "Central University Administration";
+    : " University Administration";
 
   return (
     <div style={{ display: "grid", gap: 20 }}>
@@ -162,30 +130,11 @@ export default function AccountPage() {
         {/* Left Card: Profile Information & Picture */}
         <form onSubmit={saveProfile} className="hover-card" style={{ display: "grid", gap: 13, alignContent: "start", background: "#FFFFFF", padding: 22, borderRadius: 12, border: "1px solid #E5E7EB" }}>
           <h3 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8, color: "#0D1B2A" }}>
-            <UserCircle size={19} color="#1A73E8" /> Personal Profile & Avatar
+            <UserCircle size={19} color="#1A73E8" /> Personal Profile  
           </h3>
-
-          <div style={{ display: "flex", alignItems: "center", gap: 14, padding: 12, background: "#F9FAFB", borderRadius: 10, border: "1px solid #E5E7EB" }}>
             <UserAvatar fullName={fullName || user?.fullName || "User"} avatarUrl={avatarUrl} size={62} />
-            <div style={{ display: "grid", gap: 6 }}>
-              <label style={{ fontSize: 13, fontWeight: 600, color: "#1A73E8", cursor: "pointer" }}>
-                Upload / Change Profile Picture
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  onChange={handleAvatarChange}
-                  disabled={uploading}
-                  style={{ display: "block", marginTop: 4, fontSize: 12, padding: 4 }}
-                />
-              </label>
-              <span style={{ fontSize: 11, color: "#6B7280" }}>JPG, PNG or WebP • Max 2 MB</span>
-              {avatarUrl && (
-                <button type="button" onClick={removeAvatar} style={{ width: "fit-content", fontSize: 12, padding: "4px 10px", color: "#E74C3C" }}>
-                  Remove Picture
-                </button>
-              )}
-            </div>
-          </div>
+
+           
 
           <label style={{ display: "grid", gap: 4, fontSize: 13, fontWeight: 600 }}>
             Full Name

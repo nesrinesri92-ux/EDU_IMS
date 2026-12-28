@@ -42,7 +42,7 @@ export default function AdminUsersPage() {
   const [suppliers, setSuppliers] = useState<SupplierSummary[]>([]);
   const [search, setSearch] = useState("");
   const [sortOrder, setSortOrder] = useState<"desc" | "asc">("desc");
-  const [viewMode, setViewMode] = useState<"cards" | "table">("cards");
+  const [viewMode, setViewMode] = useState<"cards" >("cards");
   const [showCreateModal, setShowCreateModal] = useState(false);
 
   const [username, setUsername] = useState("");
@@ -227,8 +227,8 @@ export default function AdminUsersPage() {
             <option value="desc">Newest First (Date & Time ↓)</option>
             <option value="asc">Oldest First (Date & Time ↑)</option>
           </select>
-          <button onClick={() => setViewMode(viewMode === "cards" ? "table" : "cards")}>
-            {viewMode === "cards" ? "Table View" : "Card Grid"}
+          <button onClick={() => setViewMode(viewMode === "cards" ? "cards" : "cards")}>
+            {viewMode === "cards" ? "Card Grid" : "Card Grid"}
           </button>
           <button
             onClick={() => setShowCreateModal(true)}

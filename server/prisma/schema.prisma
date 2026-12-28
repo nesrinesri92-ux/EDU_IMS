@@ -132,7 +132,11 @@ model College {
   name        String       @unique
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
-
+extensions              OrgUnitExtension[]
+  headcounts              UnitHeadcountLedger[]
+  efyBudgets              EfyBudgetAllocation[]
+  requisitionBatches      RequisitionBatch[]
+  distributionAllocations DistributionAllocation[]
   departments Department[]
   users       User[]
   requests    Request[]
@@ -174,7 +178,11 @@ model Department {
   spentBudget        Decimal             @default(0) @db.Decimal(14, 2)
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
-
+  extensions              OrgUnitExtension[]
+  headcounts              UnitHeadcountLedger[]
+  efyBudgets              EfyBudgetAllocation[]
+  requisitionBatches      RequisitionBatch[]
+  distributionAllocations DistributionAllocation[]
   college            College             @relation(fields: [collegeId], references: [id], onDelete: Restrict)
   users              User[]
   requests           Request[]
@@ -203,7 +211,8 @@ model User {
   supplierId          String?
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
-
+createdBatches          RequisitionBatch[]       @relation("BatchCreator")
+  efyAllocationsCreated   EfyBudgetAllocation[]    @relation("EfyBudgetActor")
   college             College?            @relation(fields: [collegeId], references: [id], onDelete: SetNull)
   department          Department?         @relation(fields: [departmentId], references: [id], onDelete: SetNull)
   supplier            Supplier?           @relation(fields: [supplierId], references: [id], onDelete: SetNull)
@@ -235,6 +244,7 @@ model Category {
   createdAt   DateTime @default(now())
 
   items       Item[]
+  distributionRules       ItemDistributionRule[]
 }
 
 model Item {
@@ -263,6 +273,7 @@ model Item {
 
   @@index([type])
   @@index([categoryId])
+  requisitionBatches      RequisitionBatch[]
 }
 
 model Asset {
@@ -286,6 +297,7 @@ model Asset {
   @@index([itemId])
   @@index([status])
   @@index([currentHolderId])
+  pinCode                 String?                  @unique
 }
 
 model MaintenanceRecord {
@@ -517,6 +529,9 @@ model StockMovement {
 
   @@index([itemId, createdAt])
   @@index([type])
+  voucherModel            String?                  // MODEL_19 | MODEL_22 | BIN_CARD | RETURN
+  lotNumber               String?
+  expiryDate              DateTime?
 }
 
 model AuditLog {
@@ -553,4 +568,188 @@ model OrderMessage {
   sender          User          @relation("MessageSender", fields: [senderId], references: [id], onDelete: Restrict)
 
   @@index([purchaseOrderId, createdAt])
+}
+// ==================== v8.0 ADDITIVE EDU TAXONOMY, HAMILTON & EFY EXTENSIONS ====================
+
+enum OrgUnitLevel {
+  UNIVERSITY
+  COLLEGE
+  DEPARTMENT
+}
+
+enum FacilityProfile {
+  CLASSROOM_ADMIN
+  MEDIA_LAB
+  CLINICAL_LAB
+  CLINICAL_PG
+  CLINICAL_FIELD
+  LAB_INTENSIVE
+  WORKSHOP_LAB
+  LAB_CLASSROOM
+  COMPUTER_LAB
+  CENTRAL_ADMIN
+}
+
+enum VoucherModel {
+  MODEL_19
+  MODEL_20
+  MODEL_21
+  MODEL_22
+}
+
+enum BatchStatus {
+  DRAFT
+  SUBMITTED
+  MODEL_21_APPROVED
+  DISTRIBUTED
+  CANCELLED
+}
+
+model OrgUnitExtension {
+  id              String          @id @default(cuid())
+  unitLevel       OrgUnitLevel
+  code            String          @unique
+  name            String
+  facilityProfile FacilityProfile @default(CLASSROOM_ADMIN)
+  isActive        Boolean         @default(true)
+  collegeId       String?
+  departmentId    String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  college         College?              @relation(fields: [collegeId], references: [id], onDelete: SetNull)
+  department      Department?           @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  headcounts      UnitHeadcountLedger[]
+
+  @@index([unitLevel])
+  @@index([collegeId])
+  @@index([departmentId])
+}
+
+model UnitHeadcountLedger {
+  id                 String   @id @default(cuid())
+  orgUnitExtensionId String
+  collegeId          String?
+  departmentId       String?
+  fiscalYearEFY      String   // e.g. "2019 EFY"
+  semester           Int      @default(1)
+  academicStaffCount Int      @default(0)
+  labAssistantCount  Int      @default(0)
+  adminStaffCount    Int      @default(0)
+  studentCount       Int      @default(0)
+  postgradCount      Int      @default(0)
+  otherEmployeeCount Int      @default(0)
+  effectiveDate      DateTime @default(now())
+  verifiedBy         String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  orgUnit            OrgUnitExtension @relation(fields: [orgUnitExtensionId], references: [id], onDelete: Cascade)
+  college            College?         @relation(fields: [collegeId], references: [id], onDelete: SetNull)
+  department         Department?      @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+
+  @@unique([orgUnitExtensionId, fiscalYearEFY, semester])
+  @@index([fiscalYearEFY, semester])
+}
+
+model ItemDistributionRule {
+  id                    String            @id @default(cuid())
+  name                  String            @unique
+  categoryId            String
+  eligibleProfiles      FacilityProfile[]
+  weightAcademic        Float             @default(1)
+  weightLabAssistant    Float             @default(0)
+  weightAdmin           Float             @default(0)
+  weightStudent         Float             @default(0)
+  strictExcludeZeroRole Boolean           @default(false)
+  minFloorPerUnit       Int               @default(0)
+  maxCapPerUnit         Int?
+  roundingMethod        String            @default("HAMILTON")
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+
+  category              Category           @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  batches               RequisitionBatch[]
+}
+
+model RequisitionBatch {
+  id            String       @id @default(cuid())
+  batchNumber   String       @unique
+  parentReqId   String?
+  reqLevel      OrgUnitLevel
+  voucherModel  VoucherModel @default(MODEL_20)
+  fiscalYearEFY String
+  semester      Int          @default(1)
+  status        BatchStatus  @default(DRAFT)
+  totalQuantity Int
+  unitCost      Decimal      @default(0) @db.Decimal(12, 2)
+  notes         String?
+  collegeId     String?
+  departmentId  String?
+  itemId        String
+  ruleId        String?
+  createdById   String
+  approvedBy    String?
+  approvedAt    DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  parentReq     RequisitionBatch?       @relation("BatchHierarchy", fields: [parentReqId], references: [id], onDelete: SetNull)
+  childReqs     RequisitionBatch[]      @relation("BatchHierarchy")
+  college       College?                @relation(fields: [collegeId], references: [id], onDelete: SetNull)
+  department    Department?             @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  item          Item                    @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  rule          ItemDistributionRule?   @relation(fields: [ruleId], references: [id], onDelete: SetNull)
+  createdBy     User                    @relation("BatchCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  allocations   DistributionAllocation[]
+
+  @@index([fiscalYearEFY, reqLevel])
+  @@index([status])
+}
+
+model DistributionAllocation {
+  id                 String   @id @default(cuid())
+  batchId            String
+  targetCollegeId    String?
+  targetDepartmentId String?
+  unitCode           String
+  unitName           String
+  eligibleWeight     Float
+  exactQuota         Float
+  remainder          Float
+  allocatedQty       Int
+  issuedQty          Int      @default(0)
+  voucherRef         String?  // Model 22 reference
+  createdAt          DateTime @default(now())
+
+  batch              RequisitionBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  targetCollege      College?         @relation(fields: [targetCollegeId], references: [id], onDelete: SetNull)
+  targetDepartment   Department?      @relation(fields: [targetDepartmentId], references: [id], onDelete: SetNull)
+
+  @@unique([batchId, unitCode])
+  @@index([batchId])
+}
+
+model EfyBudgetAllocation {
+  id                String       @id @default(cuid())
+  unitKey           String       // "UNIV" | "COL:<id>" | "DEPT:<id>"
+  unitLevel         OrgUnitLevel
+  fiscalYearEFY     String       // e.g. "2019 EFY"
+  approvedBudget    Decimal      @default(0) @db.Decimal(14, 2)
+  preEncumbered     Decimal      @default(0) @db.Decimal(14, 2)
+  encumbered        Decimal      @default(0) @db.Decimal(14, 2)
+  actualExpenditure Decimal      @default(0) @db.Decimal(14, 2)
+  collegeId         String?
+  departmentId      String?
+  allocatedById     String?
+  notes             String?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  college           College?     @relation(fields: [collegeId], references: [id], onDelete: SetNull)
+  department        Department?  @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  allocatedBy       User?        @relation("EfyBudgetActor", fields: [allocatedById], references: [id], onDelete: SetNull)
+
+  @@unique([unitKey, fiscalYearEFY])
+  @@index([fiscalYearEFY, unitLevel])
 }

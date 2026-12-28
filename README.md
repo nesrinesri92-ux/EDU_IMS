@@ -45,3 +45,32 @@ An enterprise-grade, offline-capable **Inventory, Requisition, Budget Control & 
    NODE_ENV=development
    DATABASE_URL="postgresql://inventory:inventory_secret_2026@localhost:5432/inventory_db?schema=public"
    JWT_SECRET="replace-with-a-random-secret-key-at-least-32-chars"
+   ## Accounting and Finance   Management            Logistics and Supply Chain Management 
+     Law  
+       Journalism and Communication
+
+  ### Midwifery   
+  Integrated Emergency Surgery and Obstetrics (IESO)    
+Pharmacy  
+ Medical 
+ Laboratory and Radiology   
+ Public Health 
+Surgery and Anesthesia   
+ Nursing 
+
+
+
+    ### Metallurgical and Materials Engineering  
+ Basic Sciences and Humanities
+Motor Vehicle Engineering   
+Production Engineering   
+Production Engineering 
+Electronics Engineering
+ 
+Electrical Engineering
+Computer Science & Engineering
+
+Chemical Engineering 
+Civil Engineering
+Armament Engineering
+Aerospace Engineering

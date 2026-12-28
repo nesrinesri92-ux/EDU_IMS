@@ -2,8 +2,9 @@ import { Component, useCallback, useEffect, useRef, useState, type ErrorInfo, ty
 import {
   LogOut, Users, Building2, ShieldAlert, UserCircle, LayoutDashboard,
   Package, ArrowLeftRight, ClipboardList, ShoppingCart, Cpu, Bell, Clock,
-  Truck, Wrench, Search, Menu, Check,
+  Truck, Wrench, Search, Menu, Check,Layers,
 } from "lucide-react";
+import DistributionPage from "./pages/DistributionPage";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { ToastProvider } from "./context/ToastContext";
 import { ModalProvider } from "./context/ModalContext";
@@ -30,7 +31,7 @@ import { EduLogoImage } from "./components/EduEmblems";
 type Tab =
   | "home" | "catalogue" | "assets" | "maintenance" | "requests"
   | "procurement" | "finance" | "supplierPortal" | "ledger"
-  | "users" | "org" | "audit" | "account";
+  | "users" | "org" | "audit" | "account"| "distribution";
 
 interface AppNotification {
   id: string;
@@ -69,6 +70,7 @@ const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const storageKey = `seen_notifs_${user?.id ?? "anon"}`;
+   
   const [seenIds, setSeenIds] = useState<string[]>(() => {
     try {
       return JSON.parse(localStorage.getItem(storageKey) || "[]");
@@ -143,6 +145,7 @@ const [logoUrl, setLogoUrl] = useState<string | null>(null);
 
   if (!user) return null;
 
+
   const unseenNotifs = allNotifications.filter((n) => !seenIds.includes(n.id));
   const reqAlertCount = unseenNotifs.filter((n) => n.targetTab === "requests").length;
   const procAlertCount = unseenNotifs.filter((n) => n.targetTab === "procurement").length;
@@ -159,7 +162,7 @@ const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const canSeeLedger = user.role === "STORE_KEEPER";
   const canSeeProcurement = ["ADMIN", "PROCUREMENT", "STORE_KEEPER", "UNIVERSITY_APPROVER"].includes(user.role);
   const canSeeFinance = ["FINANCE", "COLLEGE_APPROVER", "UNIVERSITY_APPROVER"].includes(user.role);
-
+   const canSeeDistribution = !isSupplier;
   const navItems: Array<{ id: Tab; label: string; icon: ReactNode; badge?: number }> = [
     { id: "home", label: "Overview", icon: <LayoutDashboard size={17} /> },
     ...(isSupplier ? [{ id: "supplierPortal" as Tab, label: "Supplier Portal", icon: <Truck size={17} />, badge: supAlertCount }] : []),
@@ -185,6 +188,7 @@ const [logoUrl, setLogoUrl] = useState<string | null>(null);
         ]
       : []),
     { id: "account", label: "My Profile", icon: <UserCircle size={17} /> },
+    { id: "distribution" as Tab, label: "Distribution & EFY", icon: <Layers size={17} /> },
   ];
 
   const activeIdx = Math.max(0, navItems.findIndex((n) => n.id === tab));
@@ -212,22 +216,19 @@ const [logoUrl, setLogoUrl] = useState<string | null>(null);
        )}
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 18, padding: "8px", background: "#162638", borderRadius: 8 }}>
-          <UserAvatar fullName={user.fullName} avatarUrl={user.avatarUrl} size={34} />
-          {!sidebarCollapsed && (
-            <div style={{ fontSize: 12, overflow: "hidden" }}>
-              <div style={{ fontWeight: 600, color: "#fff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{user.fullName}</div>
-              <div style={{ color: "#38bdf8" }}>{user.role}</div>
-            </div>
-          )}
-        </div>
+        
 
         <nav className="nav-list">
           <span className="nav-active-bar" style={{ transform: `translateY(${activeIdx * 42 + 2}px)` }} />
+
           {navItems.map((item) => {
+            
             const active = tab === item.id;
+            
+            
             return (
               <button
+              
                 key={item.id}
                 title={item.label}
                 onClick={() => setTab(item.id)}
@@ -253,6 +254,7 @@ const [logoUrl, setLogoUrl] = useState<string | null>(null);
                   <span style={{ background: "#F1C40F", color: "#0D1B2A", fontSize: 11, fontWeight: 800, padding: "1px 7px", borderRadius: 999 }}>
                     {item.badge}
                   </span>
+                  
                 )}
               </button>
             );
@@ -388,6 +390,7 @@ const [logoUrl, setLogoUrl] = useState<string | null>(null);
             {tab === "org" && isAdmin && <AdminOrgPage onBrandingChanged={loadBranding} />}
             {tab === "audit" && isAdmin && <AuditLogPage />}
             {tab === "account" && <AccountPage />}
+            {tab === "distribution" && canSeeDistribution && <DistributionPage />}    
           </div>
         </main>
       </div>

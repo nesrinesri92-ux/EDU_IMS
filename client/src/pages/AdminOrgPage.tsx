@@ -5,7 +5,7 @@ import { useToast } from "../context/ToastContext";
 import { useModal } from "../context/ModalContext";
 import ShimmerLoader from "../components/ShimmerLoader";
 import type { CollegeWithDepts } from "../types";
-
+import HeadcountModal, { type HeadcountTarget } from "../components/HeadcountModal";
 export default function AdminOrgPage({ onBrandingChanged }: { onBrandingChanged?: () => void }) {
   const toast = useToast();
   const modal = useModal();
@@ -14,7 +14,7 @@ export default function AdminOrgPage({ onBrandingChanged }: { onBrandingChanged?
   const [universityName, setUniversityName] = useState("Ethiopian Defence University");
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
-
+const [onboardTarget, setOnboardTarget] = useState<HeadcountTarget | null>(null);
   const load = async () => {
     try {
       const [cRes, bRes] = await Promise.all([
@@ -84,17 +84,24 @@ export default function AdminOrgPage({ onBrandingChanged }: { onBrandingChanged?
       tone: "success",
       confirmLabel: "Add Department",
       fields: [
-        { name: "code", label: "Department Code (e.g. BIO)", required: true, minLength: 2 },
+        { name: "code", label: "Department Code", required: true, minLength: 2 },
         { name: "name", label: "Department Name", required: true, minLength: 2 },
       ],
     });
     if (!res) return;
     try {
-      await apiFetch("/api/org/departments", {
+      const resDept = await apiFetch<{ department: { id: number; code: string; name: string } }>("/api/org/departments", {
         method: "POST",
         body: JSON.stringify({ collegeId: c.id, code: res.code, name: res.name }),
       });
       toast.success(`Department "${res.name}" added.`);
+      setOnboardTarget({
+        unitLevel: "DEPARTMENT",
+        collegeId: c.id,
+        departmentId: String(resDept.department.id),
+        code: resDept.department.code,
+        name: resDept.department.name,
+      });
       await load();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to add department");
@@ -118,7 +125,6 @@ export default function AdminOrgPage({ onBrandingChanged }: { onBrandingChanged?
             </div>
           )}
           <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleLogoUpload} disabled={uploading} />
-          {logoUrl && <button type="button" onClick={() => setLogoUrl(null)}>Remove Logo</button>}
         </div>
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
           <input value={universityName} onChange={(e) => setUniversityName(e.target.value)} required style={{ flex: 1, minWidth: 240 }} />
@@ -127,7 +133,7 @@ export default function AdminOrgPage({ onBrandingChanged }: { onBrandingChanged?
           </button>
         </div>
       </form>
-
+ 
       <div style={{ display: "grid", gap: 16 }}>
         {colleges.map((c) => (
           <div key={c.id} className="hover-card" style={{ border: "1px solid #E5E7EB", borderRadius: 10, padding: 16, background: "#fff" }}>
@@ -141,8 +147,10 @@ export default function AdminOrgPage({ onBrandingChanged }: { onBrandingChanged?
             <ul style={{ marginTop: 12, marginBottom: 0 }}>
               {c.departments.map((d) => (
                 <li key={d.id}><code className="mono-id">{d.code}</code> — {d.name}</li>
+                
               ))}
             </ul>
+            {onboardTarget && <HeadcountModal target={onboardTarget} onClose={() => setOnboardTarget(null)} onSaved={load} />}
           </div>
         ))}
       </div>

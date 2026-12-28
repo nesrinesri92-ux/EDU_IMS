@@ -43,7 +43,7 @@ async function main() {
     },
     {
       key: "UNIVERSITY_NAME",
-      value: "University Inventory System",
+      value: " ",
       description: "Display name for university branding.",
     },
     {
@@ -64,30 +64,48 @@ async function main() {
   // 2. 3 Colleges (with realistic budgets) & 2 Departments each
   const collegeDefs = [
     {
-      code: "CCI",
-      name: "College of Computing & Informatics",
+      code: "COHS",
+      name: "College of Health & Medical Sciences",
       allocatedBudget: "500000.00",
       depts: [
-        { code: "CS", name: "Computer Science" },
-        { code: "IS", name: "Information Systems" },
+        { code: "MW", name: "Midwifery" },
+        { code: "IESO", name: "Integrated Emergency Surgery and Obstetrics" },
+        { code: "PHAR", name: "Pharmacy" },
+        { code: "MLR", name: "Medical Laboratory & Radiology" },
+        { code: "PUBH", name: "Public Health" },
+        { code: "SURG", name: "Surgery & Anesthesia" },
+        { code: "NURS  ", name: "Nursing" },
+
       ],
     },
     {
-      code: "CNCS",
-      name: "College of Natural & Computational Sciences",
+      code: "COBSS",
+      name: "College of Business and Social Studies",
       allocatedBudget: "450000.00",
       depts: [
-        { code: "CHEM", name: "Chemistry" },
-        { code: "PHYS", name: "Physics" },
+        { code: "JCOM", name: "Journalism & Communication" },
+        { code: "LAW", name: "Law" },
+        { code: "LSCM", name: " Logistics & Supply Chain Management " },
+        { code: "AFM", name: "Accounting & Finance Management " },
+         
+
       ],
     },
     {
-      code: "CET",
-      name: "College of Engineering & Technology",
+      code: "COE",
+      name: "College of Engineering",
       allocatedBudget: "600000.00",
       depts: [
-        { code: "ECE", name: "Electrical & Computer Engineering" },
-        { code: "ME", name: "Mechanical Engineering" },
+        { code: "MME ", name: "Metallurgical & Materials Engineering " },
+        { code: "MVE", name: "Motor Vehicle Engineering " },
+        { code: "PROD", name: "  Production Engineering" },
+        { code: "ELEC", name: "Electronics Engineering" },
+        { code: "EE ", name: " Electrical Engineering" },
+        { code: "CSE ", name: "Computer Science & Engineering " },
+        { code: "CHE ", name: " Chemical Engineering " },
+        { code: "CIV ", name: "Civil Engineering " },
+        { code: " ARM", name: " Armament Engineering " },
+        { code: " AERO", name: "  Aerospace Engineering " },
       ],
     },
   ];
@@ -98,7 +116,7 @@ async function main() {
   for (const col of collegeDefs) {
     const savedCol = await prisma.college.upsert({
       where: { code: col.code },
-      update: {},
+      update: {code:col.code},
       create: {
         code: col.code,
         name: col.name,
