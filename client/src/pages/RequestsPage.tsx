@@ -18,6 +18,8 @@ interface RequestLineItem {
   quantityIssued: number;
   quantityProcured: number;
   estimatedUnitCost: number;
+  requestedSize?: string | null;
+  requestedColor?: string | null;
   item: {
     id: string;
     sku: string;
@@ -40,6 +42,7 @@ interface ApprovalStepEntry {
 interface RequestRecord {
   id: string;
   requestNumber: string;
+  requestLevel?: string;
   purpose: string;
   necessityJustification?: string | null;
   priority: "LOW" | "NORMAL" | "URGENT";
@@ -50,10 +53,22 @@ interface RequestRecord {
   submittedAt: string;
   requesterId: string;
   requester: { id: string; username: string; fullName: string };
-  college: { code: string; name: string };
-  department: { code: string; name: string };
+  college: { code: string; name: string } | null;
+  department: { code: string; name: string } | null;
   lines: RequestLineItem[];
   approvalSteps: ApprovalStepEntry[];
+}
+
+interface DraftLine {
+  itemId: string;
+  quantityRequested: number;
+  requestedSize?: string;
+  requestedColor?: string;
+}
+
+function formatUnit(r: { college: { code: string; name: string } | null; department: { code: string; name: string } | null }) {
+  if (!r.college) return "Central University";
+  return `${r.college.code} / ${r.department?.name ?? "College Office"}`;
 }
 
 export default function RequestsPage({ externalSearch = "" }: { externalSearch?: string }) {
@@ -74,7 +89,7 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
   const [updatedRowId, setUpdatedRowId] = useState<string | null>(null);
   const [shortageModalReq, setShortageModalReq] = useState<RequestRecord | null>(null);
 
-  // Create / Edit Request Popup Modal
+  // Create / Edit Request Popup
   const [showRequestModal, setShowRequestModal] = useState(false);
   const [editingRequestId, setEditingRequestId] = useState<string | null>(null);
   const [itemSearch, setItemSearch] = useState("");
@@ -83,11 +98,25 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
   const [remindWhenAvailable, setRemindWhenAvailable] = useState(true);
   const [priority, setPriority] = useState<"LOW" | "NORMAL" | "URGENT">("NORMAL");
   const [neededByDate, setNeededByDate] = useState("");
-  const [draftLines, setDraftLines] = useState<Array<{ itemId: string; quantityRequested: number }>>([]);
+  const [draftLines, setDraftLines] = useState<DraftLine[]>([]);
   const [pickItemId, setPickItemId] = useState("");
   const [pickQty, setPickQty] = useState("1");
+  const [pickSize, setPickSize] = useState("");
+  const [pickColor, setPickColor] = useState("");
 
-  const canCreate = user?.role === "STAFF" || user?.role === "DEPT_HEAD";
+  // Propose New Unlisted Item Popup
+  const [showProposeModal, setShowProposeModal] = useState(false);
+  const [propName, setPropName] = useState("");
+  const [propCat, setPropCat] = useState("Uniforms, Gowns & Apparel");
+  const [propUnit, setPropUnit] = useState("piece");
+  const [propCost, setPropCost] = useState("0");
+  const [propIsApparel, setPropIsApparel] = useState(true);
+  const [propSizes, setPropSizes] = useState("S, M, L, XL, XXL");
+  const [propColor, setPropColor] = useState("");
+  const [propMaterial, setPropMaterial] = useState("");
+  const [propSpecs, setPropSpecs] = useState("");
+
+  const canCreate = ["STAFF", "DEPT_HEAD", "COLLEGE_APPROVER", "UNIVERSITY_APPROVER", "ADMIN"].includes(user?.role ?? "");
   const isStore = user?.role === "STORE_KEEPER";
 
   useEffect(() => {
@@ -105,6 +134,7 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
       setItems(iRes.items);
       if (iRes.items.length > 0 && !pickItemId) {
         setPickItemId(iRes.items[0].id);
+        setPickColor(iRes.items[0].color ?? "");
       }
 
       const [rRes, sRes, aRes] = await Promise.all([
@@ -140,8 +170,15 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
   useEffect(() => {
     if (filteredItems.length > 0 && !filteredItems.some((i) => i.id === pickItemId)) {
       setPickItemId(filteredItems[0].id);
+      setPickSize("");
+      setPickColor(filteredItems[0].color ?? "");
     }
   }, [itemSearch]);
+
+  const selectedPickerItem = items.find((i) => i.id === pickItemId) ?? null;
+  const sizeChips = selectedPickerItem?.sizeOptions
+    ? selectedPickerItem.sizeOptions.split(",").map((s) => s.trim()).filter(Boolean)
+    : [];
 
   const needsMyAction = (r: RequestRecord): boolean => {
     if (!user) return false;
@@ -162,10 +199,35 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
     if (qty < 1) return;
     setDraftLines((prev) => {
       const exists = prev.find((l) => l.itemId === pickItemId);
-      if (exists) return prev.map((l) => (l.itemId === pickItemId ? { ...l, quantityRequested: l.quantityRequested + qty } : l));
-      return [...prev, { itemId: pickItemId, quantityRequested: qty }];
+      if (exists) {
+        return prev.map((l) =>
+          l.itemId === pickItemId
+            ? {
+                ...l,
+                quantityRequested: l.quantityRequested + qty,
+                requestedSize: pickSize || l.requestedSize,
+                requestedColor: pickColor || l.requestedColor,
+              }
+            : l
+        );
+      }
+      return [
+        ...prev,
+        {
+          itemId: pickItemId,
+          quantityRequested: qty,
+          requestedSize: pickSize.trim() || undefined,
+          requestedColor: pickColor.trim() || undefined,
+        },
+      ];
     });
+    setPickSize("");
   };
+
+  const draftTotal = draftLines.reduce((sum, dl) => {
+    const it = items.find((i) => i.id === dl.itemId);
+    return sum + (it ? it.estimatedUnitCost * dl.quantityRequested : 0);
+  }, 0);
 
   const openNewRequestPopup = () => {
     setEditingRequestId(null);
@@ -174,7 +236,41 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
     setPriority("NORMAL");
     setNeededByDate("");
     setDraftLines([]);
+    setPickSize("");
+    setPickColor(selectedPickerItem?.color ?? "");
     setShowRequestModal(true);
+  };
+
+  const handleProposeItem = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      const res = await apiFetch<{ item: ItemRecord }>("/api/requests/propose-item", {
+        method: "POST",
+        body: JSON.stringify({
+          name: propName,
+          categoryName: propCat,
+          unit: propUnit,
+          estimatedUnitCost: Number(propCost) || 0,
+          isApparel: propIsApparel,
+          sizeOptions: propIsApparel ? propSizes : undefined,
+          color: propColor || undefined,
+          brandOrMaterial: propMaterial || undefined,
+          specifications: propSpecs || undefined,
+        }),
+      });
+      toast.success(`Added "${res.item.name}" to catalogue and selected it!`);
+      setShowProposeModal(false);
+      setPropName("");
+      setPropColor("");
+      setPropMaterial("");
+      setPropSpecs("");
+      const iRes = await apiFetch<{ items: ItemRecord[] }>("/api/items");
+      setItems(iRes.items);
+      setPickItemId(res.item.id);
+      setPickColor(res.item.color ?? "");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to propose item");
+    }
   };
 
   const submitRequestForm = async (e: FormEvent) => {
@@ -190,11 +286,25 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
         lines: draftLines,
       };
       if (editingRequestId) {
-        await apiFetch(`/api/requests/${editingRequestId}/resubmit`, { method: "PUT", body: JSON.stringify(payload) });
+        await apiFetch(`/api/requests/${editingRequestId}/resubmit`, {
+          method: "PUT",
+          body: JSON.stringify(payload),
+        });
         toast.success("Request updated and resubmitted.");
       } else {
-        await apiFetch("/api/requests", { method: "POST", body: JSON.stringify(payload) });
-        toast.success(user?.role === "DEPT_HEAD" ? "Submitted directly to College Approver." : "Submitted to Department Head.");
+        await apiFetch("/api/requests", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        toast.success(
+          user?.role === "UNIVERSITY_APPROVER"
+            ? "University request sent to Central Store!"
+            : user?.role === "COLLEGE_APPROVER"
+            ? "College request submitted to University!"
+            : user?.role === "DEPT_HEAD"
+            ? "Department request submitted to College!"
+            : "Request submitted to Department Head!"
+        );
       }
       setShowRequestModal(false);
       setEditingRequestId(null);
@@ -214,7 +324,7 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
         title: action === "REJECT" ? "Reject Request" : "Return Request for Changes",
         message: action === "REJECT" ? "Provide a clear rejection reason." : "Explain what changes are needed.",
         tone: action === "REJECT" ? "danger" : "warning",
-        confirmLabel: action === "REJECT" ? "Reject Request" : "Return to Staff",
+        confirmLabel: action === "REJECT" ? "Reject Request" : "Return to Requester",
         fields: [{ name: "comment", label: "Details", type: "textarea", required: true, minLength: 3 }],
       });
       if (!res) return;
@@ -432,7 +542,14 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
               setNecessityJustification(r.necessityJustification ?? r.purpose);
               setPriority(r.priority);
               setNeededByDate(r.neededByDate ? r.neededByDate.slice(0, 10) : "");
-              setDraftLines(r.lines.map((l) => ({ itemId: l.itemId, quantityRequested: l.quantityRequested })));
+              setDraftLines(
+                r.lines.map((l) => ({
+                  itemId: l.itemId,
+                  quantityRequested: l.quantityRequested,
+                  requestedSize: l.requestedSize ?? undefined,
+                  requestedColor: l.requestedColor ?? undefined,
+                }))
+              );
               setShowRequestModal(true);
             }}
             style={{ whiteSpace: "nowrap", background: "#1A73E8", color: "#fff", border: "none" }}
@@ -538,8 +655,8 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
           <tr>
             <th>Request # & Date</th>
             <th>Priority</th>
-            <th>Requester / Dept</th>
-            <th>Requested Items & Purpose</th>
+            <th>Unit / Requester</th>
+            <th>Requested Items, Sizes & Purpose</th>
             <th>Est. Cost</th>
             <th>Status</th>
             <th>Actions</th>
@@ -557,13 +674,24 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
               <td><StatusBadge status={r.priority} /></td>
               <td>
                 {r.requester.fullName}
-                <div style={{ fontSize: 12, color: "#6B7280" }}>{r.college.code} / {r.department.name}</div>
+                <div style={{ fontSize: 12, color: "#6B7280" }}>{formatUnit(r)}</div>
               </td>
               <td>
-                <div style={{ fontWeight: 600 }}>
-                  {r.lines.map((l) => `${l.item.name} × ${l.quantityRequested} ${l.item.unit}`).join(", ")}
+                <div style={{ display: "grid", gap: 3 }}>
+                  {r.lines.map((l) => (
+                    <div key={l.id} style={{ fontWeight: 600, fontSize: 13 }}>
+                      {l.item.name} × {l.quantityRequested} {l.item.unit}
+                      {(l.requestedSize || l.requestedColor) && (
+                        <span style={{ fontSize: 11, fontWeight: 600, color: "#1E40AF", background: "#DBEAFE", padding: "1px 6px", borderRadius: 4, marginLeft: 6 }}>
+                          {l.requestedSize ? `Size: ${l.requestedSize}` : ""}
+                          {l.requestedSize && l.requestedColor ? " • " : ""}
+                          {l.requestedColor ?? ""}
+                        </span>
+                      )}
+                    </div>
+                  ))}
                 </div>
-                <div style={{ fontSize: 12, color: "#4F5B67", marginTop: 2 }}>{r.purpose}</div>
+                <div style={{ fontSize: 12, color: "#4F5B67", marginTop: 3 }}>{r.purpose}</div>
               </td>
               <td className="tabular-num" style={{ whiteSpace: "nowrap" }}>{r.totalEstimatedCost.toLocaleString()} ETB</td>
               <td><StatusBadge status={r.status} /></td>
@@ -577,39 +705,138 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
       {showRequestModal && (
         <AppModal
           title={editingRequestId ? "Edit & Resubmit Request" : "Submit New Material Request"}
-          subtitle="Search catalog, add items, and provide necessity justification"
+          subtitle="Request uniforms, gowns, shoes, equipment, or propose a new unlisted item"
           accent="#1A73E8"
           onClose={() => setShowRequestModal(false)}
         >
           <form onSubmit={submitRequestForm} style={{ display: "grid", gap: 12 }}>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <input placeholder="Search product..." value={itemSearch} onChange={(e) => setItemSearch(e.target.value)} style={{ width: 150 }} />
-              <select value={pickItemId} onChange={(e) => setPickItemId(e.target.value)} style={{ minWidth: 220, flex: 1 }}>
+              <input placeholder="Search item..." value={itemSearch} onChange={(e) => setItemSearch(e.target.value)} style={{ width: 150 }} />
+              <select
+                value={pickItemId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setPickItemId(id);
+                  const found = items.find((i) => i.id === id);
+                  setPickSize("");
+                  setPickColor(found?.color ?? "");
+                }}
+                style={{ minWidth: 220, flex: 1 }}
+              >
                 {filteredItems.length === 0 && <option value="">-- No matching item --</option>}
                 {filteredItems.map((i) => (
                   <option key={i.id} value={i.id}>
-                    [{i.type}] {i.name} — Stock: {i.currentStock} ({i.estimatedUnitCost} ETB)
+                    [{i.isApparel ? "APPAREL/SHOE" : i.type}] {i.name} — Stock: {i.currentStock} ({i.estimatedUnitCost} ETB)
                   </option>
                 ))}
               </select>
-              <input type="number" min={1} value={pickQty} onChange={(e) => setPickQty(e.target.value)} style={{ width: 75 }} />
-              <button type="button" onClick={addDraftLine}>+ Add</button>
+              <button type="button" onClick={() => setShowProposeModal(true)} style={{ fontSize: 12, whiteSpace: "nowrap" }}>
+                + Propose New Item
+              </button>
             </div>
 
-            {draftLines.length > 0 && (
-              <ul style={{ margin: 0, paddingLeft: 20, fontSize: 13 }}>
-                {draftLines.map((dl) => {
-                  const it = items.find((i) => i.id === dl.itemId);
-                  return (
-                    <li key={dl.itemId}>
-                      <strong>{it?.name}</strong> × {dl.quantityRequested} {it?.unit}{" "}
-                      <button type="button" onClick={() => setDraftLines((prev) => prev.filter((x) => x.itemId !== dl.itemId))} style={{ marginLeft: 8, fontSize: 11, padding: "2px 8px" }}>
-                        Remove
+            {/* Live Full Item Specs & Dynamic Apparel Size / Color Selector */}
+            {selectedPickerItem && (
+              <div style={{ background: "#F9FAFB", border: "1px solid #BFDBFE", borderLeft: "4px solid #1A73E8", borderRadius: 10, padding: 12, display: "grid", gap: 8 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 6, fontSize: 13 }}>
+                  <span>
+                    <strong>{selectedPickerItem.name}</strong> •{" "}
+                    <code className="mono-id">{selectedPickerItem.sku}</code>
+                  </span>
+                  <strong className="tabular-num" style={{ color: "#1A73E8" }}>
+                    {selectedPickerItem.estimatedUnitCost.toLocaleString()} ETB / {selectedPickerItem.unit}
+                  </strong>
+                </div>
+
+                {(selectedPickerItem.brandOrMaterial || selectedPickerItem.specifications) && (
+                  <div style={{ fontSize: 12, color: "#4F5B67" }}>
+                    {selectedPickerItem.brandOrMaterial && <strong>{selectedPickerItem.brandOrMaterial}: </strong>}
+                    {selectedPickerItem.specifications}
+                  </div>
+                )}
+
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                  <label style={{ fontSize: 12, fontWeight: 600 }}>
+                    Qty:{" "}
+                    <input type="number" min={1} value={pickQty} onChange={(e) => setPickQty(e.target.value)} style={{ width: 70, marginLeft: 4 }} />
+                  </label>
+
+                  {(selectedPickerItem.isApparel || selectedPickerItem.sizeOptions) && (
+                    <input
+                      placeholder="Size (e.g. L or 42 or M:2, L:3)"
+                      value={pickSize}
+                      onChange={(e) => setPickSize(e.target.value)}
+                      style={{ flex: 1, minWidth: 160 }}
+                    />
+                  )}
+
+                  {(selectedPickerItem.isApparel || selectedPickerItem.color) && (
+                    <input
+                      placeholder={`Color (${selectedPickerItem.color || "Any"})`}
+                      value={pickColor}
+                      onChange={(e) => setPickColor(e.target.value)}
+                      style={{ width: 140 }}
+                    />
+                  )}
+
+                  <button type="button" onClick={addDraftLine} style={{ background: "#0D1B2A", color: "#fff", border: "none" }}>
+                    + Add Line
+                  </button>
+                </div>
+
+                {sizeChips.length > 0 && (
+                  <div style={{ display: "flex", gap: 5, flexWrap: "wrap", alignItems: "center" }}>
+                    <span style={{ fontSize: 11, color: "#6B7280" }}>Quick Size:</span>
+                    {sizeChips.map((sz) => (
+                      <button
+                        key={sz}
+                        type="button"
+                        onClick={() => setPickSize(sz)}
+                        style={{
+                          padding: "2px 8px",
+                          fontSize: 11,
+                          background: pickSize === sz ? "#1A73E8" : "#fff",
+                          color: pickSize === sz ? "#fff" : "#1F2937",
+                          borderColor: pickSize === sz ? "#1A73E8" : "#D1D5DB",
+                        }}
+                      >
+                        {sz}
                       </button>
-                    </li>
-                  );
-                })}
-              </ul>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {draftLines.length > 0 && (
+              <div style={{ background: "#F0FDF4", border: "1px solid #BBF7D0", borderRadius: 8, padding: 10 }}>
+                <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>
+                  {draftLines.map((dl) => {
+                    const it = items.find((i) => i.id === dl.itemId);
+                    return (
+                      <li key={dl.itemId} style={{ marginBottom: 4 }}>
+                        <strong>{it?.name}</strong> × {dl.quantityRequested} {it?.unit}
+                        {(dl.requestedSize || dl.requestedColor) && (
+                          <span style={{ fontSize: 11, color: "#1E40AF", marginLeft: 6 }}>
+                            [{dl.requestedSize ? `Size: ${dl.requestedSize}` : ""}
+                            {dl.requestedSize && dl.requestedColor ? " • " : ""}
+                            {dl.requestedColor ?? ""}]
+                          </span>
+                        )}
+                        <span className="tabular-num" style={{ color: "#4F5B67", marginLeft: 8 }}>
+                          = {((it?.estimatedUnitCost ?? 0) * dl.quantityRequested).toLocaleString()} ETB
+                        </span>
+                        <button type="button" onClick={() => setDraftLines((prev) => prev.filter((x) => x.itemId !== dl.itemId))} style={{ marginLeft: 8, fontSize: 11, padding: "2px 8px" }}>
+                          Remove
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <div style={{ textAlign: "right", fontSize: 13, fontWeight: 700, color: "#14532D", marginTop: 6 }}>
+                  Estimated Total: <span className="tabular-num">{draftTotal.toLocaleString()} ETB</span>
+                </div>
+              </div>
             )}
 
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
@@ -645,11 +872,49 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
         </AppModal>
       )}
 
+      {/* Propose New Unlisted Item Popup Modal */}
+      {showProposeModal && (
+        <AppModal
+          title="Propose New Unlisted Item"
+          subtitle="Request a uniform, shoe, gown, or material not yet in the catalogue"
+          wide={false}
+          accent="#1E8449"
+          onClose={() => setShowProposeModal(false)}
+        >
+          <form onSubmit={handleProposeItem} style={{ display: "grid", gap: 10 }}>
+            <input placeholder="Item Name (e.g. Graduation Gown Gold)" value={propName} onChange={(e) => setPropName(e.target.value)} required autoFocus />
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <input placeholder="Category" value={propCat} onChange={(e) => setPropCat(e.target.value)} required />
+              <input placeholder="Unit (piece/pair/set)" value={propUnit} onChange={(e) => setPropUnit(e.target.value)} required />
+            </div>
+            <input type="number" min={0} step="0.01" placeholder="Estimated Unit Cost (ETB)" value={propCost} onChange={(e) => setPropCost(e.target.value)} />
+            <label style={{ fontSize: 13, display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <input type="checkbox" checked={propIsApparel} onChange={(e) => setPropIsApparel(e.target.checked)} />
+              Clothing / Shoes / Uniform / Gown (has Size & Color)
+            </label>
+            {propIsApparel && (
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                <input placeholder="Sizes (e.g. S, M, L, XL)" value={propSizes} onChange={(e) => setPropSizes(e.target.value)} />
+                <input placeholder="Color" value={propColor} onChange={(e) => setPropColor(e.target.value)} />
+              </div>
+            )}
+            <input placeholder="Brand / Material (optional)" value={propMaterial} onChange={(e) => setPropMaterial(e.target.value)} />
+            <textarea rows={2} placeholder="Full specifications (optional)" value={propSpecs} onChange={(e) => setPropSpecs(e.target.value)} />
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button type="button" onClick={() => setShowProposeModal(false)}>Cancel</button>
+              <button type="submit" style={{ background: "#1E8449", color: "#fff", border: "none" }}>
+                Add & Select Item
+              </button>
+            </div>
+          </form>
+        </AppModal>
+      )}
+
       {/* Inspect & Timeline Popup Modal */}
       {selectedReq && (
         <AppModal
           title={`${selectedReq.requestNumber} — Details & Timeline`}
-          subtitle={`${selectedReq.college.code} / ${selectedReq.department.name} • ${selectedReq.requester.fullName}`}
+          subtitle={`${formatUnit(selectedReq)} • ${selectedReq.requester.fullName}`}
           accent="#1A73E8"
           onClose={() => setSelectedReq(null)}
         >
@@ -679,7 +944,7 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
           <table style={{ marginBottom: 14 }}>
             <thead>
               <tr>
-                <th>Item</th>
+                <th>Item & Size/Color</th>
                 <th>Requested</th>
                 <th>Issued</th>
                 <th>Store Stock</th>
@@ -694,7 +959,16 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
                 const matchingAssets = availableAssets.filter((a) => a.itemId === l.itemId);
                 return (
                   <tr key={l.id}>
-                    <td>{l.item.name}</td>
+                    <td>
+                      <div>{l.item.name}</div>
+                      {(l.requestedSize || l.requestedColor) && (
+                        <div style={{ fontSize: 11, color: "#1E40AF" }}>
+                          {l.requestedSize ? `Size: ${l.requestedSize}` : ""}
+                          {l.requestedSize && l.requestedColor ? " • " : ""}
+                          {l.requestedColor ?? ""}
+                        </div>
+                      )}
+                    </td>
                     <td>{l.quantityRequested} {l.item.unit}</td>
                     <td>{l.quantityIssued} {l.item.unit}</td>
                     <td>{l.item.currentStock} {l.item.unit}</td>

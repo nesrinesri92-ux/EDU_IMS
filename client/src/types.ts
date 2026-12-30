@@ -107,4 +107,9 @@ export interface ItemRecord {
   category: { id: string; name: string };
   _count?: { assets: number };
   assets?: AssetRecord[];
+  isApparel?: boolean;
+  sizeOptions?: string | null;
+  color?: string | null;
+  brandOrMaterial?: string | null;
+  specifications?: string | null;
 }

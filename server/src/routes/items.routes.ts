@@ -39,6 +39,7 @@ router.get("/", async (req, res, next) => {
                 { name: { contains: search, mode: "insensitive" } },
                 { sku: { contains: search, mode: "insensitive" } },
                 { storageLocation: { contains: search, mode: "insensitive" } },
+                { brandOrMaterial: { contains: search, mode: "insensitive" } },
               ],
             }
           : {}),
@@ -108,6 +109,11 @@ const createItemSchema = z.object({
   estimatedUnitCost: z.coerce.number().min(0).default(0),
   categoryId: z.string().min(1, "Please select a category"),
   openingStock: z.coerce.number().int().min(0).default(0),
+  isApparel: z.boolean().default(false),
+  sizeOptions: z.string().trim().max(150).nullable().optional(),
+  color: z.string().trim().max(80).nullable().optional(),
+  brandOrMaterial: z.string().trim().max(120).nullable().optional(),
+  specifications: z.string().trim().max(400).nullable().optional(),
 });
 
 router.post("/", requireRoles(Role.ADMIN, Role.STORE_KEEPER), async (req, res, next) => {
@@ -138,6 +144,11 @@ router.post("/", requireRoles(Role.ADMIN, Role.STORE_KEEPER), async (req, res, n
           estimatedUnitCost: input.estimatedUnitCost.toFixed(2),
           categoryId: input.categoryId,
           currentStock: input.openingStock,
+          isApparel: input.isApparel,
+          sizeOptions: input.sizeOptions || null,
+          color: input.color || null,
+          brandOrMaterial: input.brandOrMaterial || null,
+          specifications: input.specifications || null,
         },
       });
 
@@ -183,6 +194,11 @@ const updateItemSchema = z.object({
   estimatedUnitCost: z.coerce.number().min(0).optional(),
   categoryId: z.string().min(1).optional(),
   isActive: z.boolean().optional(),
+  isApparel: z.boolean().optional(),
+  sizeOptions: z.string().trim().max(150).nullable().optional(),
+  color: z.string().trim().max(80).nullable().optional(),
+  brandOrMaterial: z.string().trim().max(120).nullable().optional(),
+  specifications: z.string().trim().max(400).nullable().optional(),
 });
 
 router.patch("/:id", requireRoles(Role.ADMIN, Role.STORE_KEEPER), async (req, res, next) => {
@@ -212,6 +228,11 @@ router.patch("/:id", requireRoles(Role.ADMIN, Role.STORE_KEEPER), async (req, re
           : {}),
         ...(input.categoryId !== undefined ? { categoryId: input.categoryId } : {}),
         ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+        ...(input.isApparel !== undefined ? { isApparel: input.isApparel } : {}),
+        ...(input.sizeOptions !== undefined ? { sizeOptions: input.sizeOptions } : {}),
+        ...(input.color !== undefined ? { color: input.color } : {}),
+        ...(input.brandOrMaterial !== undefined ? { brandOrMaterial: input.brandOrMaterial } : {}),
+        ...(input.specifications !== undefined ? { specifications: input.specifications } : {}),
       },
     });
 

@@ -345,7 +345,7 @@ router.get("/dashboard", async (req, res, next) => {
         notifications.push({
           id: `req-${r.id}`,
           title: `[${r.priority}] College approval needed: ${r.requestNumber}`,
-          detail: `${r.department.name} — ${Number(r.totalEstimatedCost).toLocaleString()} ETB`,
+          detail: `${r.department?.name ?? "Unknown department"} — ${Number(r.totalEstimatedCost).toLocaleString()} ETB`,
           targetTab: "requests",
           severity: "warning",
         });
@@ -357,7 +357,7 @@ router.get("/dashboard", async (req, res, next) => {
         notifications.push({
           id: `req-${r.id}`,
           title: `[${r.priority}] University approval needed: ${r.requestNumber}`,
-          detail: `${r.college.code} / ${r.department.name} — ${Number(r.totalEstimatedCost).toLocaleString()} ETB`,
+          detail: `${r.college?.code ?? "Unknown college"} / ${r.department?.name ?? "Unknown department"} — ${Number(r.totalEstimatedCost).toLocaleString()} ETB`,
           targetTab: "requests",
           severity: "warning",
         });
@@ -369,7 +369,7 @@ router.get("/dashboard", async (req, res, next) => {
         notifications.push({
           id: `adm-po-${r.id}`,
           title: `Admin Purchase Approval Needed: ${r.requestNumber}`,
-          detail: `Procurement asks approval to purchase for ${r.college.code} (${Number(r.totalEstimatedCost).toLocaleString()} ETB).`,
+          detail: `Procurement asks approval to purchase for ${r.college?.code ?? "Unknown college"} (${Number(r.totalEstimatedCost).toLocaleString()} ETB).`,
           targetTab: "requests",
           severity: "warning",
         });
@@ -446,7 +446,7 @@ router.get("/dashboard", async (req, res, next) => {
         notifications.push({
           id: `store-${r.id}`,
           title: `Issue Inventory: ${r.requestNumber}`,
-          detail: `Requester: ${r.requester.fullName} (${r.college.code})`,
+          detail: `Requester: ${r.requester.fullName} (${r.college?.code ?? "Unassigned"})`,
           targetTab: "requests",
           severity: "warning",
         });
@@ -558,7 +558,7 @@ router.get("/dashboard", async (req, res, next) => {
         notifications.push({
           id: `proc-${r.id}`,
           title: `Procurement shortage: ${r.requestNumber}`,
-          detail: `${r.college.code} / ${r.department.name} needs Admin approval / supplier ordering.`,
+          detail: `${r.college?.code ?? "Unknown college"} / ${r.department?.name ?? "Unknown department"} needs Admin approval / supplier ordering.`,
           targetTab: "procurement",
           severity: "warning",
         });
@@ -1068,7 +1068,45 @@ router.get("/dashboard", async (req, res, next) => {
         ],
       };
     }
+if (user.role === Role.COLLEGE_APPROVER && user.collegeId) {
+      const colBatches = await prisma.distributionAllocation.findMany({
+        where: {
+          targetCollegeId: user.collegeId,
+          batch: { status: { in: ["MODEL_21_APPROVED", "DISTRIBUTED"] } },
+        },
+        include: { batch: { include: { item: { select: { name: true, unit: true } } } } },
+        take: 5,
+      });
+      for (const a of colBatches) {
+        notifications.push({
+          id: `dist-col-${a.id}-${a.batch.status}`,
+          title: `Distribution Available: ${a.batch.batchNumber}`,
+          detail: `${a.allocatedQty} ${a.batch.item.unit} of ${a.batch.item.name} allocated to ${a.unitCode}.`,
+          targetTab: "requests", // or "distribution"
+          severity: "info",
+        });
+      }
+    }
 
+    if (user.role === Role.DEPT_HEAD && user.departmentId) {
+      const deptBatches = await prisma.distributionAllocation.findMany({
+        where: {
+          targetDepartmentId: user.departmentId,
+          batch: { status: { in: ["MODEL_21_APPROVED", "DISTRIBUTED"] } },
+        },
+        include: { batch: { include: { item: { select: { name: true, unit: true } } } } },
+        take: 5,
+      });
+      for (const a of deptBatches) {
+        notifications.push({
+          id: `dist-dept-${a.id}-${a.batch.status}`,
+          title: `Distribution Available: ${a.batch.batchNumber}`,
+          detail: `${a.allocatedQty} ${a.batch.item.unit} of ${a.batch.item.name} allocated to your department (${a.unitCode}).`,
+          targetTab: "requests",
+          severity: "info",
+        });
+      }
+    }
     res.json({
       role: user.role,
       notifications,
@@ -1148,7 +1186,7 @@ router.get("/export/usage-by-college.csv", async (req, res, next) => {
     const rows = lines.map((l) =>
       [
         csvCell(l.request.requestNumber), csvCell(l.request.submittedAt.toISOString()),
-        csvCell(l.request.college.name), csvCell(l.request.department.name),
+        csvCell(l.request.college?.name ?? ""), csvCell(l.request.department?.name ?? ""),
         csvCell(l.request.requester.fullName), csvCell(l.item.sku), csvCell(l.item.name),
         csvCell(l.quantityIssued), csvCell(l.item.unit),
         csvCell((l.quantityIssued * Number(l.estimatedUnitCost)).toFixed(2)),

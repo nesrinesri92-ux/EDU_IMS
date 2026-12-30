@@ -2,6 +2,7 @@ import {
   ApprovalDecision,
   ItemType,
   MovementType,
+  OrgUnitLevel,
   RequestPriority,
   RequestStatus,
   Role,
@@ -69,6 +70,14 @@ export async function getSmallRequestMaxCost(): Promise<number> {
   return Number(setting?.value ?? 5000);
 }
 
+/**
+ * Allows ANY unit level to submit a request like a user:
+ *  - STAFF               -> DEPARTMENT level -> starts at PENDING_DEPT_HEAD
+ *  - DEPT_HEAD           -> DEPARTMENT level -> skips own level -> PENDING_COLLEGE
+ *  - COLLEGE_APPROVER    -> COLLEGE level    -> skips own level -> PENDING_UNIVERSITY
+ *  - UNIVERSITY_APPROVER -> UNIVERSITY level -> straight to APPROVED_FOR_STORE
+ *  - ADMIN               -> UNIVERSITY level -> PENDING_UNIVERSITY
+ */
 export async function createRequest(params: {
   requesterId: string;
   purpose: string;
@@ -76,16 +85,58 @@ export async function createRequest(params: {
   remindWhenAvailable?: boolean;
   priority?: RequestPriority;
   neededByDate?: string;
-  lines: Array<{ itemId: string; quantityRequested: number; notes?: string }>;
+  lines: Array<{
+    itemId: string;
+    quantityRequested: number;
+    requestedSize?: string;
+    requestedColor?: string;
+    notes?: string;
+  }>;
 }) {
   const requester = await prisma.user.findUnique({
     where: { id: params.requesterId },
   });
-  if (!requester || !requester.collegeId || !requester.departmentId) {
-    throw new AppError(
-      400,
-      "Only users assigned to a College and Department can submit item requests."
-    );
+  if (!requester) {
+    throw new AppError(404, "Requester user not found.");
+  }
+
+  // Determine requestLevel and owning unit IDs from the caller's role
+  let requestLevel: OrgUnitLevel = OrgUnitLevel.DEPARTMENT;
+  let collegeId: string | null = requester.collegeId;
+  let departmentId: string | null = requester.departmentId;
+  let initialStatus: RequestStatus = RequestStatus.PENDING_DEPT_HEAD;
+
+  if (requester.role === Role.STAFF) {
+    if (!collegeId || !departmentId) {
+      throw new AppError(400, "STAFF must belong to a College and Department to submit requests.");
+    }
+    requestLevel = OrgUnitLevel.DEPARTMENT;
+    initialStatus = RequestStatus.PENDING_DEPT_HEAD;
+  } else if (requester.role === Role.DEPT_HEAD) {
+    if (!collegeId || !departmentId) {
+      throw new AppError(400, "DEPT_HEAD must belong to a College and Department.");
+    }
+    requestLevel = OrgUnitLevel.DEPARTMENT;
+    initialStatus = RequestStatus.PENDING_COLLEGE;
+  } else if (requester.role === Role.COLLEGE_APPROVER) {
+    if (!collegeId) {
+      throw new AppError(400, "COLLEGE_APPROVER must belong to a College.");
+    }
+    requestLevel = OrgUnitLevel.COLLEGE;
+    departmentId = null;
+    initialStatus = RequestStatus.PENDING_UNIVERSITY;
+  } else if (requester.role === Role.UNIVERSITY_APPROVER) {
+    requestLevel = OrgUnitLevel.UNIVERSITY;
+    collegeId = null;
+    departmentId = null;
+    initialStatus = RequestStatus.APPROVED_FOR_STORE;
+  } else if (requester.role === Role.ADMIN) {
+    requestLevel = OrgUnitLevel.UNIVERSITY;
+    collegeId = null;
+    departmentId = null;
+    initialStatus = RequestStatus.PENDING_UNIVERSITY;
+  } else {
+    throw new AppError(403, `Role ${requester.role} cannot submit unit material requests.`);
   }
 
   const itemIds = params.lines.map((l) => l.itemId);
@@ -107,19 +158,18 @@ export async function createRequest(params: {
     }
   }
 
-  const college = await prisma.college.findUniqueOrThrow({
-    where: { id: requester.collegeId },
-  });
-  const budgetCheck = checkCollegeBudget({
-    allocatedBudget: Number(college.allocatedBudget),
-    spentBudget: Number(college.spentBudget),
-    requestCost: totalCost,
-  });
-
-  const submittedByHead = requester.role === Role.DEPT_HEAD;
-  const initialStatus = submittedByHead
-    ? RequestStatus.PENDING_COLLEGE
-    : RequestStatus.PENDING_DEPT_HEAD;
+  // Only check College budget when the request belongs to a College or Department
+  let exceedsBudget = false;
+  if (collegeId) {
+    const college = await prisma.college.findUnique({ where: { id: collegeId } });
+    if (college) {
+      exceedsBudget = checkCollegeBudget({
+        allocatedBudget: Number(college.allocatedBudget),
+        spentBudget: Number(college.spentBudget),
+        requestCost: totalCost,
+      }).exceedsBudget;
+    }
+  }
 
   const initialSteps: Array<{
     level: string;
@@ -128,19 +178,33 @@ export async function createRequest(params: {
     comment: string | null;
   }> = [
     {
-      level: requester.role,
+      level: requestLevel,
       decision: ApprovalDecision.SUBMITTED,
       actorId: requester.id,
       comment: params.purpose,
     },
   ];
 
-  if (submittedByHead) {
+  if (requester.role === Role.DEPT_HEAD) {
     initialSteps.push({
       level: "DEPT_HEAD",
       decision: ApprovalDecision.SKIPPED,
       actorId: requester.id,
-      comment: "Submitted by Department Head; routed to College Approver (no self-approval).",
+      comment: "Department unit request — routed directly to College Approver.",
+    });
+  } else if (requester.role === Role.COLLEGE_APPROVER) {
+    initialSteps.push({
+      level: "COLLEGE_APPROVER",
+      decision: ApprovalDecision.SKIPPED,
+      actorId: requester.id,
+      comment: "College unit request — routed directly to University Approver.",
+    });
+  } else if (requester.role === Role.UNIVERSITY_APPROVER) {
+    initialSteps.push({
+      level: "UNIVERSITY_APPROVER",
+      decision: ApprovalDecision.APPROVED,
+      actorId: requester.id,
+      comment: "Central University request — forwarded directly to Storekeeper.",
     });
   }
 
@@ -151,23 +215,26 @@ export async function createRequest(params: {
     return tx.request.create({
       data: {
         requestNumber,
+        requestLevel,
         purpose: params.purpose,
         necessityJustification: params.necessityJustification || null,
         remindWhenAvailable: Boolean(params.remindWhenAvailable),
-        exceedsBudget: budgetCheck.exceedsBudget,
+        exceedsBudget,
         fulfillmentRoute: evaluateRequestRouting({ allLinesInStore }),
         priority: params.priority ?? RequestPriority.NORMAL,
         neededByDate: params.neededByDate ? new Date(params.neededByDate) : null,
         status: initialStatus,
         totalEstimatedCost: totalCost.toFixed(2),
         requesterId: requester.id,
-        collegeId: requester.collegeId!,
-        departmentId: requester.departmentId!,
-        lines: {
+        collegeId,
+        departmentId,
+      lines: {
           create: params.lines.map((l) => ({
             itemId: l.itemId,
             quantityRequested: l.quantityRequested,
             estimatedUnitCost: itemMap.get(l.itemId)!.estimatedUnitCost,
+            requestedSize: l.requestedSize || null,
+            requestedColor: l.requestedColor || null,
             notes: l.notes || null,
           })),
         },
@@ -187,7 +254,13 @@ export async function resubmitRequest(params: {
   necessityJustification?: string;
   priority?: RequestPriority;
   neededByDate?: string;
-  lines: Array<{ itemId: string; quantityRequested: number; notes?: string }>;
+  lines: Array<{
+    itemId: string;
+    quantityRequested: number;
+    requestedSize?: string;
+    requestedColor?: string;
+    notes?: string;
+  }>;
 }) {
   const existing = await prisma.request.findUnique({
     where: { id: params.requestId },
@@ -216,7 +289,9 @@ export async function resubmitRequest(params: {
   }
 
   const nextStatus =
-    existing.requester.role === Role.DEPT_HEAD
+    existing.requester.role === Role.COLLEGE_APPROVER
+      ? RequestStatus.PENDING_UNIVERSITY
+      : existing.requester.role === Role.DEPT_HEAD
       ? RequestStatus.PENDING_COLLEGE
       : RequestStatus.PENDING_DEPT_HEAD;
 
@@ -244,6 +319,8 @@ export async function resubmitRequest(params: {
             itemId: l.itemId,
             quantityRequested: l.quantityRequested,
             estimatedUnitCost: itemMap.get(l.itemId)!.estimatedUnitCost,
+            requestedSize: l.requestedSize || null,
+            requestedColor: l.requestedColor || null,
             notes: l.notes || null,
           })),
         },
@@ -312,7 +389,6 @@ export async function actOnApproval(params: {
     if (!reason || reason.length < 3) {
       throw new AppError(400, "A rejection reason is required.");
     }
-
     return prisma.request.update({
       where: { id: reqRecord.id },
       data: {
@@ -335,7 +411,6 @@ export async function actOnApproval(params: {
     if (!comment || comment.length < 3) {
       throw new AppError(400, "Please explain what changes the requester needs to make.");
     }
-
     return prisma.request.update({
       where: { id: reqRecord.id },
       data: {
@@ -352,17 +427,19 @@ export async function actOnApproval(params: {
     });
   }
 
-  // Budget check before approval
-  const budgetCheck = checkCollegeBudget({
-    allocatedBudget: Number(reqRecord.college.allocatedBudget),
-    spentBudget: Number(reqRecord.college.spentBudget),
-    requestCost: Number(reqRecord.totalEstimatedCost),
-  });
-  if (budgetCheck.exceedsBudget) {
-    throw new AppError(
-      409,
-      `Exceeds ${reqRecord.college.code} remaining budget (${budgetCheck.remainingBudget.toLocaleString()} ETB left).`
-    );
+  // Safely check College budget when request belongs to a College/Department
+  if (reqRecord.college) {
+    const budgetCheck = checkCollegeBudget({
+      allocatedBudget: Number(reqRecord.college.allocatedBudget),
+      spentBudget: Number(reqRecord.college.spentBudget),
+      requestCost: Number(reqRecord.totalEstimatedCost),
+    });
+    if (budgetCheck.exceedsBudget) {
+      throw new AppError(
+        409,
+        `Exceeds ${reqRecord.college.code} remaining budget (${budgetCheck.remainingBudget.toLocaleString()} ETB left).`
+      );
+    }
   }
 
   if (reqRecord.status === RequestStatus.PENDING_DEPT_HEAD) {
@@ -458,7 +535,7 @@ export async function cancelRequest(requestId: string, requesterId: string) {
       status: RequestStatus.CANCELLED,
       approvalSteps: {
         create: {
-          level: "STAFF",
+          level: "REQUESTER",
           decision: ApprovalDecision.CANCELLED,
           actorId: requesterId,
           comment: "Cancelled by requester.",
@@ -533,7 +610,6 @@ export async function processStoreFulfillment(params: {
       } else {
         let chosenAssetIds = params.selectedAssetIdsByLine?.[line.id] ?? [];
 
-        // If Storekeeper clicked Issue without ticking serials, auto-pick available units in store
         if (chosenAssetIds.length === 0) {
           const autoAvailable = await tx.asset.findMany({
             where: { itemId: line.itemId, status: "AVAILABLE" },
@@ -586,7 +662,7 @@ export async function processStoreFulfillment(params: {
         ? "All items issued from Central Store. Awaiting requester confirmation."
         : issuedAnythingNow
         ? "Available stock issued. Remaining shortage forwarded to Procurement."
-        : "Out of stock in Central Store. Forwarded to Procurement.";
+        : "Out of stock in Central Store. Forwarded to Procurement & Admin informed.";
 
     return tx.request.update({
       where: { id: reqRecord.id },
@@ -720,7 +796,7 @@ export async function confirmRequestReceipt(requestId: string, requesterId: stri
       completedAt: new Date(),
       approvalSteps: {
         create: {
-          level: "STAFF",
+          level: "REQUESTER",
           decision: ApprovalDecision.APPROVED,
           actorId: requesterId,
           comment: "Requester confirmed physical receipt of all items.",

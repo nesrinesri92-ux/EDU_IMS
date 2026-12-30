@@ -114,28 +114,44 @@ async function main() {
   const deptsByCode: Record<string, string> = {};
 
   for (const col of collegeDefs) {
-    const savedCol = await prisma.college.upsert({
-      where: { code: col.code },
-      update: {code:col.code},
-      create: {
-        code: col.code,
-        name: col.name,
-        allocatedBudget: col.allocatedBudget,
-      },
+   const colCode = col.code.trim();
+    const colName = col.name.trim();
+    const existingCol = await prisma.college.findFirst({
+      where: { OR: [{ code: colCode }, { name: colName }] },
     });
-    collegesByCode[col.code] = savedCol.id;
+    const savedCol = existingCol
+      ? await prisma.college.update({
+          where: { id: existingCol.id },
+          data: { code: colCode, name: colName, allocatedBudget: col.allocatedBudget },
+        })
+      : await prisma.college.create({
+          data: { code: colCode, name: colName, allocatedBudget: col.allocatedBudget },
+        });
+    collegesByCode[colCode] = savedCol.id;
 
-    for (const dept of col.depts) {
-      const savedDept = await prisma.department.upsert({
-        where: { code: dept.code },
-        update: {},
-        create: {
-          code: dept.code,
-          name: dept.name,
-          collegeId: savedCol.id,
+   for (const dept of col.depts) {
+      const deptCode = dept.code.trim();
+      const deptName = dept.name.trim();
+
+      const existingDept = await prisma.department.findFirst({
+        where: {
+          OR: [
+            { code: deptCode },
+            { collegeId: savedCol.id, name: deptName },
+          ],
         },
       });
-      deptsByCode[dept.code] = savedDept.id;
+
+      const savedDept = existingDept
+        ? await prisma.department.update({
+            where: { id: existingDept.id },
+            data: { code: deptCode, name: deptName, collegeId: savedCol.id },
+          })
+        : await prisma.department.create({
+            data: { code: deptCode, name: deptName, collegeId: savedCol.id },
+          });
+
+      deptsByCode[deptCode] = savedDept.id;
     }
   }
 
@@ -185,6 +201,7 @@ async function main() {
     { username: "cs_head", fullName: "Head of Computer Science", jobTitle: "Department Head", role: Role.DEPT_HEAD, collegeId: collegesByCode["CCI"], departmentId: deptsByCode["CS"], supplierId: null },
     { username: "staff_cs", fullName: "Abebe Bikila (CS Lecturer)", jobTitle: "Lecturer", role: Role.STAFF, collegeId: collegesByCode["CCI"], departmentId: deptsByCode["CS"], supplierId: null },
     { username: "supplier_lab", fullName: "Dawit Tesfaye (Addis Scientific)", jobTitle: "Vendor Account Manager", role: Role.SUPPLIER, collegeId: null, departmentId: null, supplierId: primarySupplier.id },
+    
   ];
 
   const usersByUsername: Record<string, string> = {};
@@ -369,7 +386,13 @@ async function main() {
           },
         },
       });
- 
+
+      const fallbackCollegeId = collegesByCode["COE"] ?? Object.values(collegesByCode)[0];
+      const fallbackDeptId =
+        deptsByCode["CSE"] ??
+        deptsByCode["CSE "] ??
+        Object.values(deptsByCode)[0];
+
       // Demo Request 2: Out-of-stock item routed to Procurement with reminder agreement
       const procReq = await prisma.request.create({
         data: {
@@ -491,7 +514,7 @@ async function main() {
     }
   }
 
-  console.log("Seed complete! Default password for all demo users: Inventory@2026");
+ console.log("Seed complete! Default password for all demo users: Inventory@2026");
 }
 
 main()

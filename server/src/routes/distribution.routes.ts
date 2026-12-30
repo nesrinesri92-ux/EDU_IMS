@@ -16,11 +16,18 @@ import { AppError } from "../lib/errors.js";
 import { recordAudit } from "../lib/audit.js";
 import { requireAuth, requireRoles } from "../middleware/auth.middleware.js";
 import { computeHamiltonDistribution, type HeadcountUnitInput } from "../services/hamilton.service.js";
+import {
+  assertCanEditUnitHeadcount,
+  computeHierarchyHeadcounts,
+  filterVisibleHierarchy,
+  type OrgUnitHeadcountRow,
+} from "../services/headcount.service.js";
 import { applyConsumableMovement, type TxClient } from "../services/stock.service.js";
 
 const router = Router();
 router.use(requireAuth);
 
+// External suppliers never see internal university structure, headcounts, or distributions
 router.use((req, _res, next) => {
   if (req.user!.role === Role.SUPPLIER) {
     return next(new AppError(403, "Suppliers cannot access internal distribution."));
@@ -28,15 +35,84 @@ router.use((req, _res, next) => {
   next();
 });
 
-// 1. Taxonomy & Headcounts (University, 3 Colleges, 24 Departments)
-router.get("/taxonomy", async (req, res, next) => {
+/**
+ * Helper: loads all OrgUnitExtension rows + their headcounts for a given EFY & semester.
+ * Used by BOTH /hierarchy (roll-up display) and /preview (Hamilton math).
+ */
+async function loadOrgHeadcountRows(fiscalYearEFY: string, semester: number): Promise<OrgUnitHeadcountRow[]> {
+  const units = await prisma.orgUnitExtension.findMany({
+    where: { isActive: true },
+    orderBy: [{ unitLevel: "asc" }, { code: "asc" }],
+    include: {
+      headcounts: {
+        where: { fiscalYearEFY, semester },
+        take: 1,
+      },
+    },
+  });
+
+  return units.map((u) => {
+    const hc = u.headcounts[0];
+    return {
+      orgUnitExtensionId: u.id,
+      unitLevel: u.unitLevel,
+      code: u.code,
+      name: u.name,
+      facilityProfile: u.facilityProfile,
+      collegeId: u.collegeId,
+      departmentId: u.departmentId,
+      own: {
+        academicStaffCount: hc?.academicStaffCount ?? 0,
+        labAssistantCount: hc?.labAssistantCount ?? 0,
+        adminStaffCount: hc?.adminStaffCount ?? 0,
+        studentCount: hc?.studentCount ?? 0,
+        postgradCount: hc?.postgradCount ?? 0,
+        otherEmployeeCount: hc?.otherEmployeeCount ?? 0,
+      },
+      verifiedBy: hc?.verifiedBy ?? null,
+      effectiveDate: hc?.effectiveDate ?? null,
+    };
+  });
+}
+
+/**
+ * GET /api/distribution/hierarchy
+ */
+router.get("/hierarchy", async (req, res, next) => {
   try {
     const fiscalYearEFY =
       typeof req.query.efy === "string" && req.query.efy ? req.query.efy : "2019 EFY";
     const semester = Number(req.query.semester) || 1;
 
+    const rows = await loadOrgHeadcountRows(fiscalYearEFY, semester);
+    const full = computeHierarchyHeadcounts(rows);
+    const visible = filterVisibleHierarchy(full, req.user!);
+
+    res.json({ fiscalYearEFY, semester, ...visible });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * GET /api/distribution/taxonomy
+ */
+router.get("/taxonomy", async (req, res, next) => {
+  try {
+    const fiscalYearEFY =
+      typeof req.query.efy === "string" && req.query.efy ? req.query.efy : "2019 EFY";
+    const semester = Number(req.query.semester) || 1;
+    const user = req.user!;
+
+    const where: Record<string, unknown> = { isActive: true };
+    if (user.role === Role.DEPT_HEAD || user.role === Role.STAFF) {
+      where.departmentId = user.departmentId ?? "__none__";
+    } else if (user.role === Role.COLLEGE_APPROVER) {
+      where.collegeId = user.collegeId ?? "__none__";
+    }
+
     const units = await prisma.orgUnitExtension.findMany({
-      where: { isActive: true },
+      where,
       orderBy: [{ unitLevel: "asc" }, { code: "asc" }],
       include: {
         college: { select: { id: true, code: true, name: true } },
@@ -54,7 +130,6 @@ router.get("/taxonomy", async (req, res, next) => {
   }
 });
 
-// 2. Headcount Onboarding / Update (triggered after creating College/Dept or from Registry)
 const headcountSchema = z.object({
   orgUnitExtensionId: z.string().optional(),
   collegeId: z.string().nullable().optional(),
@@ -94,8 +169,24 @@ router.post(
       const input = headcountSchema.parse(req.body);
 
       let extId = input.orgUnitExtensionId;
+      let targetLevel: OrgUnitLevel = input.unitLevel as OrgUnitLevel;
       let resolvedCollegeId = input.collegeId ?? null;
       let resolvedDeptId = input.departmentId ?? null;
+
+      if (extId) {
+        const existingExt = await prisma.orgUnitExtension.findUniqueOrThrow({
+          where: { id: extId },
+        });
+        targetLevel = existingExt.unitLevel;
+        resolvedCollegeId = existingExt.collegeId;
+        resolvedDeptId = existingExt.departmentId;
+      }
+
+      assertCanEditUnitHeadcount(req.user!, {
+        unitLevel: targetLevel,
+        collegeId: resolvedCollegeId,
+        departmentId: resolvedDeptId,
+      });
 
       if (!extId) {
         if (!input.code || !input.name) {
@@ -108,7 +199,7 @@ router.post(
             facilityProfile: input.facilityProfile as FacilityProfile,
           },
           create: {
-            unitLevel: input.unitLevel as OrgUnitLevel,
+            unitLevel: targetLevel,
             code: input.code.toUpperCase(),
             name: input.name,
             facilityProfile: input.facilityProfile as FacilityProfile,
@@ -117,12 +208,6 @@ router.post(
           },
         });
         extId = ext.id;
-        resolvedCollegeId = ext.collegeId;
-        resolvedDeptId = ext.departmentId;
-      } else {
-        const ext = await prisma.orgUnitExtension.findUniqueOrThrow({ where: { id: extId } });
-        resolvedCollegeId = ext.collegeId;
-        resolvedDeptId = ext.departmentId;
       }
 
       const ledger = await prisma.unitHeadcountLedger.upsert({
@@ -164,7 +249,17 @@ router.post(
         action: "HEADCOUNT_UPDATED",
         entityType: "UnitHeadcountLedger",
         entityId: ledger.id,
-        details: { fiscalYearEFY: input.fiscalYearEFY, semester: input.semester },
+        unitLevel: targetLevel,
+        collegeId: resolvedCollegeId,
+        departmentId: resolvedDeptId,
+        details: {
+          fiscalYearEFY: input.fiscalYearEFY,
+          semester: input.semester,
+          academicStaffCount: input.academicStaffCount,
+          labAssistantCount: input.labAssistantCount,
+          adminStaffCount: input.adminStaffCount,
+          studentCount: input.studentCount,
+        },
       });
 
       res.status(201).json({ headcount: ledger });
@@ -174,7 +269,6 @@ router.post(
   }
 );
 
-// 3. Distribution Rules
 router.get("/rules", async (_req, res, next) => {
   try {
     const rules = await prisma.itemDistributionRule.findMany({
@@ -187,9 +281,8 @@ router.get("/rules", async (_req, res, next) => {
   }
 });
 
-// Helper to fetch eligible HeadcountUnitInput[] for preview or batch creation
 async function loadTargetUnits(params: {
-  targetLevel: "COLLEGE" | "DEPARTMENT";
+  targetLevel: "UNIVERSITY_STAFF" | "COLLEGE" | "DEPARTMENT";
   parentCollegeId?: string | null;
   targetCodes?: string[];
   fiscalYearEFY: string;
@@ -198,7 +291,12 @@ async function loadTargetUnits(params: {
   const extensions = await prisma.orgUnitExtension.findMany({
     where: {
       isActive: true,
-      unitLevel: params.targetLevel === "COLLEGE" ? OrgUnitLevel.COLLEGE : OrgUnitLevel.DEPARTMENT,
+      unitLevel:
+        params.targetLevel === "UNIVERSITY_STAFF"
+          ? OrgUnitLevel.UNIVERSITY
+          : params.targetLevel === "COLLEGE"
+          ? OrgUnitLevel.COLLEGE
+          : OrgUnitLevel.DEPARTMENT,
       ...(params.parentCollegeId ? { collegeId: params.parentCollegeId } : {}),
       ...(params.targetCodes && params.targetCodes.length > 0
         ? { code: { in: params.targetCodes } }
@@ -232,7 +330,7 @@ async function loadTargetUnits(params: {
 
 const previewSchema = z.object({
   totalQuantity: z.coerce.number().int().min(1),
-  targetLevel: z.enum(["COLLEGE", "DEPARTMENT"]),
+  targetLevel: z.enum(["UNIVERSITY_STAFF", "COLLEGE", "DEPARTMENT"]),
   parentCollegeId: z.string().nullable().optional(),
   targetCodes: z.array(z.string()).optional(),
   fiscalYearEFY: z.string().default("2019 EFY"),
@@ -252,7 +350,6 @@ const previewSchema = z.object({
     .optional(),
 });
 
-// 4. Preview Hamilton Split (Dry-Run Audit Table)
 router.post("/preview", async (req, res, next) => {
   try {
     const input = previewSchema.parse(req.body);
@@ -304,7 +401,6 @@ router.post("/preview", async (req, res, next) => {
   }
 });
 
-// 5. List Distribution & Requisition Batches
 router.get("/batches", async (req, res, next) => {
   try {
     const user = req.user!;
@@ -337,7 +433,6 @@ router.get("/batches", async (req, res, next) => {
   }
 });
 
-// 6. Create Top-Down Distribution Batch (University->Colleges OR College->Depts) or Bottom-Up Dept Roll-Up
 router.post(
   "/batches",
   requireRoles(
@@ -405,7 +500,6 @@ router.post(
         const batchNumber = `M20-${new Date().getFullYear()}-${String(cnt + 1).padStart(4, "0")}`;
         const estimatedCost = Number(item.estimatedUnitCost) * input.totalQuantity;
 
-        // Pre-encumber EFY budget if college/dept scoped
         const unitKey =
           input.reqLevel === "DEPARTMENT" && req.user!.departmentId
             ? `DEPT:${req.user!.departmentId}`
@@ -473,6 +567,9 @@ router.post(
         action: "DISTRIBUTION_BATCH_CREATED",
         entityType: "RequisitionBatch",
         entityId: batch.id,
+        unitLevel: batch.reqLevel,
+        collegeId: batch.collegeId,
+        departmentId: batch.departmentId,
         details: { batchNumber: batch.batchNumber, totalQuantity: batch.totalQuantity },
       });
 
@@ -483,7 +580,6 @@ router.post(
   }
 );
 
-// 7. Model 21 Approval (Locks Hamilton Allocation & Converts Pre-Encumbrance -> Encumbrance)
 router.post(
   "/batches/:id/approve",
   requireRoles(Role.ADMIN, Role.UNIVERSITY_APPROVER, Role.COLLEGE_APPROVER),
@@ -527,6 +623,16 @@ router.post(
         });
       });
 
+      await recordAudit({
+        actorId: req.user!.id,
+        action: "MODEL_21_APPROVED",
+        entityType: "RequisitionBatch",
+        entityId: updated.id,
+        unitLevel: updated.reqLevel,
+        collegeId: updated.collegeId,
+        departmentId: updated.departmentId,
+      });
+
       res.json({ batch: updated });
     } catch (err) {
       next(err);
@@ -534,7 +640,6 @@ router.post(
   }
 );
 
-// 8. Model 22 Issue Voucher (Decrements Stock, Assigns PINs >= Threshold, Records Actual Expenditure)
 router.post(
   "/batches/:id/issue",
   requireRoles(Role.STORE_KEEPER, Role.COLLEGE_APPROVER),
@@ -576,7 +681,6 @@ router.post(
               performedById: req.user!.id,
             });
           } else {
-            // Auto-assign PIN if unitCost >= fixed_asset_unit_threshold_etb
             const existingAvail = await tx.asset.findMany({
               where: { itemId: batch.itemId, status: AssetStatus.AVAILABLE },
               take: alloc.allocatedQty,
@@ -636,7 +740,6 @@ router.post(
           });
         }
 
-        // Convert Encumbrance -> Actual Expenditure in EFY Budget
         const totalVal = Number(batch.unitCost) * batch.totalQuantity;
         const unitKey = batch.departmentId
           ? `DEPT:${batch.departmentId}`
@@ -673,6 +776,9 @@ router.post(
         action: "MODEL_22_BATCH_DISTRIBUTED",
         entityType: "RequisitionBatch",
         entityId: id,
+        unitLevel: result.batch.reqLevel,
+        collegeId: result.batch.collegeId,
+        departmentId: result.batch.departmentId,
         details: { pinsAssignedCount: result.pinsAssigned.length },
       });
 

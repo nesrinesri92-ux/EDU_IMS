@@ -10,6 +10,54 @@ import ShimmerLoader from "../components/ShimmerLoader";
 import HeadcountModal, { type HeadcountTarget } from "../components/HeadcountModal";
 import type { ItemRecord } from "../types";
 
+interface HeadcountNumbers {
+  academicStaffCount: number;
+  labAssistantCount: number;
+  adminStaffCount: number;
+  studentCount: number;
+  postgradCount: number;
+  otherEmployeeCount: number;
+  totalStaff: number;
+  totalStudents: number;
+}
+
+interface DepartmentRollupView {
+  orgUnitExtensionId: string;
+  code: string;
+  name: string;
+  facilityProfile: string;
+  collegeId: string | null;
+  departmentId: string | null;
+  own: HeadcountNumbers;
+  verifiedBy: string | null;
+}
+
+interface CollegeRollupView {
+  orgUnitExtensionId: string;
+  code: string;
+  name: string;
+  collegeId: string | null;
+  own: HeadcountNumbers;
+  fromDepartments: HeadcountNumbers;
+  grandTotal: HeadcountNumbers;
+  departments: DepartmentRollupView[];
+}
+
+interface HierarchyResponse {
+  fiscalYearEFY: string;
+  semester: number;
+  scope: "UNIVERSITY" | "COLLEGE" | "DEPARTMENT";
+  university: {
+    unitId: string | null;
+    own: HeadcountNumbers;
+    fromCollegesOwn: HeadcountNumbers;
+    fromDepartments: HeadcountNumbers;
+    grandTotal: HeadcountNumbers;
+  } | null;
+  colleges: CollegeRollupView[];
+  myDepartment: DepartmentRollupView | null;
+}
+
 interface OrgUnitExt {
   id: string;
   unitLevel: "UNIVERSITY" | "COLLEGE" | "DEPARTMENT";
@@ -18,26 +66,11 @@ interface OrgUnitExt {
   facilityProfile: string;
   collegeId: string | null;
   departmentId: string | null;
-  headcounts: Array<{
-    academicStaffCount: number;
-    labAssistantCount: number;
-    adminStaffCount: number;
-    studentCount: number;
-    postgradCount: number;
-    otherEmployeeCount: number;
-  }>;
 }
 
 interface DistributionRuleRow {
   id: string;
   name: string;
-  eligibleProfiles: string[];
-  weightAcademic: number;
-  weightLabAssistant: number;
-  weightAdmin: number;
-  weightStudent: number;
-  strictExcludeZeroRole: boolean;
-  minFloorPerUnit: number;
 }
 
 interface PreviewOutput {
@@ -65,8 +98,9 @@ interface BatchRow {
   status: string;
   totalQuantity: number;
   unitCost: number;
-  notes: string | null;
-  collegeId: string | null;
+  targetGroupLabel?: string | null;
+  sizeBreakdown?: string | null;
+  colorSpec?: string | null;
   createdAt: string;
   item: { id: string; sku: string; name: string; unit: string; currentStock: number };
   college: { code: string; name: string } | null;
@@ -99,7 +133,7 @@ interface EfyBudgetRow {
   department: { id: string; code: string; name: string; collegeId: string } | null;
 }
 
-type SubTab = "planner" | "efy" | "headcounts";
+type SubTab = "headcounts" | "planner" | "efy";
 type TargetPreset = "ACADEMIC" | "LAB" | "ADMIN" | "STUDENT" | "ALL_STAFF" | "SAVED_RULE";
 
 export default function DistributionPage() {
@@ -109,6 +143,7 @@ export default function DistributionPage() {
 
   const [subTab, setSubTab] = useState<SubTab>("planner");
   const [loading, setLoading] = useState(true);
+  const [hierarchy, setHierarchy] = useState<HierarchyResponse | null>(null);
   const [units, setUnits] = useState<OrgUnitExt[]>([]);
   const [items, setItems] = useState<ItemRecord[]>([]);
   const [rules, setRules] = useState<DistributionRuleRow[]>([]);
@@ -117,7 +152,7 @@ export default function DistributionPage() {
   const [assetThreshold, setAssetThreshold] = useState(1000);
 
   // Planner form state
-  const [targetLevel, setTargetLevel] = useState<"COLLEGE" | "DEPARTMENT">(
+  const [targetLevel, setTargetLevel] = useState<"UNIVERSITY_STAFF" | "COLLEGE" | "DEPARTMENT">(
     user?.role === "COLLEGE_APPROVER" ? "DEPARTMENT" : "COLLEGE"
   );
   const [parentCollegeId, setParentCollegeId] = useState<string>(user?.college?.id ?? "");
@@ -127,22 +162,27 @@ export default function DistributionPage() {
   const [preset, setPreset] = useState<TargetPreset>("ACADEMIC");
   const [ruleId, setRuleId] = useState("");
   const [minFloor, setMinFloor] = useState("1");
+  const [sizeBreakdown, setSizeBreakdown] = useState("");
+  const [colorSpec, setColorSpec] = useState("");
   const [notes, setNotes] = useState("");
-  const [parentReqId, setParentReqId] = useState<string | null>(null);
   const [preview, setPreview] = useState<PreviewOutput | null>(null);
 
   const [inspectBatch, setInspectBatch] = useState<BatchRow | null>(null);
   const [headcountTarget, setHeadcountTarget] = useState<HeadcountTarget | null>(null);
 
+  const selectedItem = items.find((i) => i.id === itemId);
+
   const loadAll = async () => {
     try {
-      const [tRes, iRes, rRes, bRes, eRes] = await Promise.all([
+      const [hRes, tRes, iRes, rRes, bRes, eRes] = await Promise.all([
+        apiFetch<HierarchyResponse>("/api/distribution/hierarchy?efy=2019%20EFY"),
         apiFetch<{ units: OrgUnitExt[] }>("/api/distribution/taxonomy?efy=2019%20EFY"),
         apiFetch<{ items: ItemRecord[] }>("/api/items"),
         apiFetch<{ rules: DistributionRuleRow[] }>("/api/distribution/rules"),
         apiFetch<{ batches: BatchRow[] }>("/api/distribution/batches"),
         apiFetch<{ allocations: EfyBudgetRow[]; fixedAssetThresholdEtb: number }>("/api/efy-budgets?efy=2019%20EFY"),
       ]);
+      setHierarchy(hRes);
       setUnits(tRes.units);
       setItems(iRes.items);
       setRules(rRes.rules);
@@ -164,10 +204,14 @@ export default function DistributionPage() {
     loadAll();
   }, []);
 
+  const canEditUniversityOwn = user?.role === "UNIVERSITY_APPROVER" || user?.role === "ADMIN";
+  const canEditCollegeOwn = (collegeId: string | null) =>
+    user?.role === "COLLEGE_APPROVER" && Boolean(collegeId) && user.college?.id === collegeId;
+  const canEditDeptOwn = (departmentId: string | null) =>
+    user?.role === "DEPT_HEAD" && Boolean(departmentId) && user.department?.id === departmentId;
+
   const buildRulePayload = () => {
-    if (preset === "SAVED_RULE" && ruleId) {
-      return { ruleId };
-    }
+    if (preset === "SAVED_RULE" && ruleId) return { ruleId };
     const weights =
       preset === "ACADEMIC"
         ? { weightAcademic: 1, weightLabAssistant: 0, weightAdmin: 0, weightStudent: 0 }
@@ -191,20 +235,21 @@ export default function DistributionPage() {
 
   const runPreview = async () => {
     try {
+      const apiLevel = targetLevel === "UNIVERSITY_STAFF" ? "COLLEGE" : targetLevel;
       const res = await apiFetch<PreviewOutput>("/api/distribution/preview", {
         method: "POST",
         body: JSON.stringify({
           totalQuantity: Number(totalQuantity),
-          targetLevel,
+          targetLevel: apiLevel,
           parentCollegeId: targetLevel === "DEPARTMENT" ? parentCollegeId || null : null,
-          targetCodes: selectedCodes,
+          targetCodes: targetLevel === "UNIVERSITY_STAFF" ? [] : selectedCodes,
           fiscalYearEFY: "2019 EFY",
           semester: 1,
           ...buildRulePayload(),
         }),
       });
       setPreview(res);
-      toast.success("Hamilton distribution preview calculated.");
+      toast.success("Hamilton split preview ready!");
     } catch (error) {
       setPreview(null);
       toast.error(error instanceof Error ? error.message : "Preview failed");
@@ -214,25 +259,30 @@ export default function DistributionPage() {
   const createBatch = async (e: FormEvent) => {
     e.preventDefault();
     try {
+      const apiLevel = targetLevel === "UNIVERSITY_STAFF" ? "COLLEGE" : targetLevel;
       await apiFetch("/api/distribution/batches", {
         method: "POST",
         body: JSON.stringify({
           itemId,
-          reqLevel: targetLevel === "COLLEGE" ? "UNIVERSITY" : "COLLEGE",
-          targetLevel,
+          reqLevel: targetLevel === "DEPARTMENT" ? "COLLEGE" : "UNIVERSITY",
+          targetLevel: apiLevel,
           parentCollegeId: targetLevel === "DEPARTMENT" ? parentCollegeId || null : null,
-          targetCodes: selectedCodes,
-          parentReqId,
+          targetCodes: targetLevel === "UNIVERSITY_STAFF" ? [] : selectedCodes,
           totalQuantity: Number(totalQuantity),
           fiscalYearEFY: "2019 EFY",
           semester: 1,
+          targetGroupLabel:
+            targetLevel === "UNIVERSITY_STAFF" ? "Central University Employees" : preset,
+          sizeBreakdown: sizeBreakdown || undefined,
+          colorSpec: colorSpec || undefined,
           notes: notes || undefined,
           ...buildRulePayload(),
         }),
       });
-      toast.success("Distribution batch created (Model 20) & EFY budget pre-encumbered!");
+      toast.success("Distribution batch created (Model 20) & receivers notified!");
       setPreview(null);
-      setParentReqId(null);
+      setSizeBreakdown("");
+      setColorSpec("");
       setNotes("");
       await loadAll();
     } catch (error) {
@@ -243,7 +293,7 @@ export default function DistributionPage() {
   const approveBatch = async (id: string) => {
     try {
       await apiFetch(`/api/distribution/batches/${id}/approve`, { method: "POST" });
-      toast.success("Model 21 approved! Pre-encumbrance converted to Encumbrance.");
+      toast.success("Model 21 approved! Receivers notified.");
       await loadAll();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Approval failed");
@@ -257,8 +307,8 @@ export default function DistributionPage() {
       });
       toast.success(
         res.pinsAssigned.length > 0
-          ? `Model 22 issued! Assigned ${res.pinsAssigned.length} Asset PIN(s).`
-          : "Model 22 distributed & stock decremented!"
+          ? `Model 22 issued with ${res.pinsAssigned.length} Asset PIN(s)!`
+          : "Model 22 distributed & stock updated!"
       );
       await loadAll();
     } catch (error) {
@@ -270,7 +320,7 @@ export default function DistributionPage() {
     const res = await modal.prompt({
       title: `Allocate 2019 EFY Budget — ${row.college?.code || row.department?.code || "UNIV"}`,
       tone: "success",
-      confirmLabel: "Allocate EFY Funds",
+      confirmLabel: "Allocate Funds",
       fields: [
         { name: "amount", label: "Amount (ETB)", type: "number", defaultValue: "100000", required: true },
         { name: "notes", label: "Appropriation Note", defaultValue: "EFY Appropriation Allocation", required: true },
@@ -289,7 +339,7 @@ export default function DistributionPage() {
           notes: res.notes,
         }),
       });
-      toast.success("EFY Budget allocated.");
+      toast.success("EFY budget allocated.");
       await loadAll();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Allocation failed");
@@ -299,7 +349,6 @@ export default function DistributionPage() {
   const editPinThreshold = async () => {
     const res = await modal.prompt({
       title: "Fixed Asset PIN Threshold (ETB)",
-      message: "Issued items at or above this unit cost automatically receive a Property Identification Number (PIN).",
       fields: [{ name: "val", label: "Threshold (ETB)", type: "number", defaultValue: String(assetThreshold), required: true }],
     });
     if (!res) return;
@@ -315,7 +364,7 @@ export default function DistributionPage() {
     }
   };
 
-  if (loading) return <ShimmerLoader rows={5} />;
+  if (loading || !hierarchy) return <ShimmerLoader rows={5} />;
 
   const colleges = units.filter((u) => u.unitLevel === "COLLEGE");
   const departments = units.filter(
@@ -323,21 +372,32 @@ export default function DistributionPage() {
   );
   const selectableUnits = targetLevel === "COLLEGE" ? colleges : departments;
 
-  const canCreateBatch = ["ADMIN", "UNIVERSITY_APPROVER", "PROCUREMENT", "COLLEGE_APPROVER", "DEPT_HEAD"].includes(user?.role ?? "");
+  const canCreateBatch = ["ADMIN", "UNIVERSITY_APPROVER", "COLLEGE_APPROVER", "DEPT_HEAD"].includes(user?.role ?? "");
   const canApproveM21 = ["ADMIN", "UNIVERSITY_APPROVER", "COLLEGE_APPROVER"].includes(user?.role ?? "");
-  const canIssueM22 = ["STORE_KEEPER", "COLLEGE_APPROVER"].includes(user?.role ?? "");
-  const canAllocEfy = ["FINANCE", "UNIVERSITY_APPROVER", "COLLEGE_APPROVER"].includes(user?.role ?? "");
+  const canIssueM22 = ["COLLEGE_APPROVER", "ADMIN"].includes(user?.role ?? "");
+  const canAllocEfy = ["UNIVERSITY_APPROVER", "COLLEGE_APPROVER"].includes(user?.role ?? "");
 
   return (
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 18 }}>
-        <h2 style={{ margin: 0 }}>EDU Distribution, EFY Budgets & Statutory Vouchers</h2>
+        <div>
+          <h2 style={{ margin: 0 }}>Approval Distribution Center & EFY Budgets</h2>
+          <div style={{ fontSize: 13, color: "#6B7280", marginTop: 2 }}>
+            Restricted to approval users • Active Fiscal Year: <strong>2019 EFY</strong>
+          </div>
+        </div>
         <div style={{ display: "flex", gap: 8 }}>
           <button
             onClick={() => setSubTab("planner")}
             style={{ background: subTab === "planner" ? "#1A73E8" : "#fff", color: subTab === "planner" ? "#fff" : "#1F2937", borderColor: subTab === "planner" ? "#1A73E8" : "#D1D5DB", display: "inline-flex", alignItems: "center", gap: 6 }}
           >
-            <Layers size={15} /> Hamilton Planner
+            <Layers size={15} /> Distribution Planner
+          </button>
+          <button
+            onClick={() => setSubTab("headcounts")}
+            style={{ background: subTab === "headcounts" ? "#1A73E8" : "#fff", color: subTab === "headcounts" ? "#fff" : "#1F2937", borderColor: subTab === "headcounts" ? "#1A73E8" : "#D1D5DB", display: "inline-flex", alignItems: "center", gap: 6 }}
+          >
+            <Users size={15} /> Staff & Student Counts
           </button>
           <button
             onClick={() => setSubTab("efy")}
@@ -345,36 +405,32 @@ export default function DistributionPage() {
           >
             <Wallet size={15} /> 3-Tier EFY Budgets
           </button>
-          <button
-            onClick={() => setSubTab("headcounts")}
-            style={{ background: subTab === "headcounts" ? "#1A73E8" : "#fff", color: subTab === "headcounts" ? "#fff" : "#1F2937", borderColor: subTab === "headcounts" ? "#1A73E8" : "#D1D5DB", display: "inline-flex", alignItems: "center", gap: 6 }}
-          >
-            <Users size={15} /> 24-Dept Headcounts
-          </button>
         </div>
       </div>
 
-      {/* ==================== TAB 1: HAMILTON DISTRIBUTION PLANNER ==================== */}
+      {/* ==================== TAB 1: MODERN HAMILTON DISTRIBUTION PLANNER ==================== */}
       {subTab === "planner" && (
         <div style={{ display: "grid", gap: 20 }}>
           {canCreateBatch && (
-            <form onSubmit={createBatch} style={{ background: "#F9FAFB", border: "1px solid #E5E7EB", borderRadius: 12, padding: 18, display: "grid", gap: 12 }}>
-              <div style={{ fontWeight: 700, color: "#0D1B2A" }}>
-                Pooled Hamilton Distribution (Model 20 Requisition / Distribution)
+            <form onSubmit={createBatch} style={{ background: "#F9FAFB", border: "1px solid #E5E7EB", borderRadius: 14, padding: 20, display: "grid", gap: 14 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <strong style={{ fontSize: 16, color: "#0D1B2A" }}>Create Pooled Distribution (Model 20)</strong>
+                <span style={{ fontSize: 12, color: "#6B7280" }}>Hamilton Largest-Remainder Method</span>
               </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(185px, 1fr))", gap: 10 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12 }}>
                 <label style={{ display: "grid", gap: 4, fontSize: 12, fontWeight: 600 }}>
-                  Distribution Level
+                  Distribute To Level
                   <select
                     value={targetLevel}
                     onChange={(e) => {
-                      setTargetLevel(e.target.value as "COLLEGE" | "DEPARTMENT");
+                      setTargetLevel(e.target.value as "UNIVERSITY_STAFF" | "COLLEGE" | "DEPARTMENT");
                       setSelectedCodes([]);
                       setPreview(null);
                     }}
                   >
-                    <option value="COLLEGE">University → Colleges (3)</option>
+                    <option value="UNIVERSITY_STAFF">Central University Employees</option>
+                    <option value="COLLEGE">University → Colleges (CBSS/CoHS/CoE)</option>
                     <option value="DEPARTMENT">College → Departments (24)</option>
                   </select>
                 </label>
@@ -398,34 +454,43 @@ export default function DistributionPage() {
                 )}
 
                 <label style={{ display: "grid", gap: 4, fontSize: 12, fontWeight: 600 }}>
-                  Item / Instrument
-                  <select value={itemId} onChange={(e) => setItemId(e.target.value)}>
+                  Item (Uniform / Gown / Shoes / Material)
+                  <select
+                    value={itemId}
+                    onChange={(e) => {
+                      setItemId(e.target.value);
+                      const found = items.find((x) => x.id === e.target.value);
+                      setColorSpec(found?.color ?? "");
+                    }}
+                  >
                     {items.map((i) => (
-                      <option key={i.id} value={i.id}>{i.name} (Stock: {i.currentStock})</option>
+                      <option key={i.id} value={i.id}>
+                        {i.name} (Stock: {i.currentStock})
+                      </option>
                     ))}
                   </select>
                 </label>
 
                 <label style={{ display: "grid", gap: 4, fontSize: 12, fontWeight: 600 }}>
-                  Total Quantity (Q)
+                  Total Quantity
                   <input type="number" min={1} value={totalQuantity} onChange={(e) => setTotalQuantity(e.target.value)} required />
                 </label>
 
                 <label style={{ display: "grid", gap: 4, fontSize: 12, fontWeight: 600 }}>
-                  Target Beneficiary (Who is it for?)
+                  Target Beneficiary Group
                   <select value={preset} onChange={(e) => setPreset(e.target.value as TargetPreset)}>
                     <option value="ACADEMIC">Academic / Teaching Staff</option>
                     <option value="LAB">Lab Assistants (Strict Non-Zero)</option>
                     <option value="ADMIN">Admin / Office Staff</option>
-                    <option value="STUDENT">Students (Undergrad + PG)</option>
-                    <option value="ALL_STAFF">All Staff (Academic + Lab + Admin)</option>
+                    <option value="STUDENT">Students (UG + PG)</option>
+                    <option value="ALL_STAFF">All Staff (Acad + Lab + Admin)</option>
                     <option value="SAVED_RULE">Saved Statutory Rule</option>
                   </select>
                 </label>
 
                 {preset === "SAVED_RULE" ? (
                   <label style={{ display: "grid", gap: 4, fontSize: 12, fontWeight: 600 }}>
-                    Select Saved Rule
+                    Saved Rule
                     <select value={ruleId} onChange={(e) => setRuleId(e.target.value)}>
                       {rules.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
                     </select>
@@ -438,69 +503,83 @@ export default function DistributionPage() {
                 )}
               </div>
 
-              {/* Optional Checkboxes: All Units OR Respective Selected Units */}
-              <div>
-                <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
-                  Target Units ({selectedCodes.length === 0 ? "All Eligible" : `${selectedCodes.length} Selected`}):
+              {/* Dynamic Item Full Info & Apparel Size/Color Card */}
+              {selectedItem && (
+                <div style={{ background: "#FFFFFF", border: "1px solid #BFDBFE", borderLeft: "4px solid #1A73E8", borderRadius: 10, padding: 12, display: "grid", gap: 8 }}>
+                  <div style={{ fontSize: 13 }}>
+                    <strong>{selectedItem.name}</strong> •{" "}
+                    <code className="mono-id">{selectedItem.sku}</code> •{" "}
+                    <span style={{ color: "#4F5B67" }}>
+                      {selectedItem.brandOrMaterial || "Standard University Spec"}
+                    </span>
+                  </div>
+                  {selectedItem.specifications && (
+                    <div style={{ fontSize: 12, color: "#4F5B67" }}>{selectedItem.specifications}</div>
+                  )}
+                  {(selectedItem.isApparel || selectedItem.sizeOptions || selectedItem.color) && (
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 8 }}>
+                      <input
+                        placeholder={`Size Breakdown (e.g. ${selectedItem.sizeOptions || "M: 10, L: 15, XL: 5"})`}
+                        value={sizeBreakdown}
+                        onChange={(e) => setSizeBreakdown(e.target.value)}
+                      />
+                      <input
+                        placeholder={`Color (e.g. ${selectedItem.color || "Navy Blue / White"})`}
+                        value={colorSpec}
+                        onChange={(e) => setColorSpec(e.target.value)}
+                      />
+                    </div>
+                  )}
                 </div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                  {selectableUnits.map((u) => {
-                    const checked = selectedCodes.includes(u.code);
-                    return (
-                      <label
-                        key={u.id}
-                        style={{
-                          fontSize: 12,
-                          padding: "4px 9px",
-                          borderRadius: 6,
-                          border: `1px solid ${checked ? "#1A73E8" : "#D1D5DB"}`,
-                          background: checked ? "#DBEAFE" : "#fff",
-                          cursor: "pointer",
-                        }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(e) =>
-                            setSelectedCodes((prev) =>
-                              e.target.checked ? [...prev, u.code] : prev.filter((c) => c !== u.code)
-                            )
-                          }
-                          style={{ marginRight: 5 }}
-                        />
-                        {u.code}
-                      </label>
-                    );
-                  })}
+              )}
+
+              {targetLevel !== "UNIVERSITY_STAFF" && (
+                <div>
+                  <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
+                    Target Units ({selectedCodes.length === 0 ? "All Eligible" : `${selectedCodes.length} Selected`}):
+                  </div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                    {selectableUnits.map((u) => {
+                      const checked = selectedCodes.includes(u.code);
+                      return (
+                        <label key={u.id} style={{ fontSize: 12, padding: "4px 9px", borderRadius: 6, border: `1px solid ${checked ? "#1A73E8" : "#D1D5DB"}`, background: checked ? "#DBEAFE" : "#fff", cursor: "pointer" }}>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              setSelectedCodes((prev) =>
+                                e.target.checked ? [...prev, u.code] : prev.filter((c) => c !== u.code)
+                              )
+                            }
+                            style={{ marginRight: 5 }}
+                          />
+                          {u.code}
+                        </label>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-                <input placeholder="Batch remarks / Model 20 justification..." value={notes} onChange={(e) => setNotes(e.target.value)} style={{ flex: 1, minWidth: 220 }} />
+                <input placeholder="Batch justification / distribution notes..." value={notes} onChange={(e) => setNotes(e.target.value)} style={{ flex: 1, minWidth: 220 }} />
                 <button type="button" onClick={runPreview}>Preview Hamilton Split</button>
-                <button type="submit" style={{ background: "#1A73E8", color: "#fff", border: "none" }}>
-                  Lock & Create Batch (Model 20)
+                <button type="submit" style={{ background: "#1A73E8", color: "#fff", border: "none", fontWeight: 600 }}>
+                  Create & Notify Receivers (Model 20)
                 </button>
               </div>
 
               {preview && (
                 <div style={{ background: "#fff", border: "1px solid #D1D5DB", borderRadius: 10, padding: 14 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", marginBottom: 8, fontSize: 13 }}>
-                    <strong>Hamilton Audit Preview ({preview.eligibleUnitCount} eligible, floor {preview.floorApplied})</strong>
+                  <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8, fontSize: 13 }}>
+                    <strong>Audit Preview ({preview.eligibleUnitCount} eligible, floor {preview.floorApplied})</strong>
                     {preview.excludedUnitCodes.length > 0 && (
-                      <span style={{ color: "#E67E22" }}>Excluded (0 weight / profile): {preview.excludedUnitCodes.join(", ")}</span>
+                      <span style={{ color: "#E67E22" }}>Excluded: {preview.excludedUnitCodes.join(", ")}</span>
                     )}
                   </div>
                   <table>
                     <thead>
-                      <tr>
-                        <th>Code</th>
-                        <th>Unit Name</th>
-                        <th>Weight (wᵢ)</th>
-                        <th>Exact Quota (qᵢ)</th>
-                        <th>Remainder</th>
-                        <th>Allocated Qty</th>
-                      </tr>
+                      <tr><th>Code</th><th>Unit</th><th>Weight</th><th>Exact</th><th>Remainder</th><th>Allocated</th></tr>
                     </thead>
                     <tbody>
                       {preview.allocations.map((a) => (
@@ -520,79 +599,177 @@ export default function DistributionPage() {
             </form>
           )}
 
-          {/* Existing Batches */}
-          <section>
-            <h3>Distribution Batches & Statutory Vouchers (Model 20 → 21 → 22)</h3>
-            <table>
-              <thead>
-                <tr>
-                  <th>Batch #</th>
-                  <th>Level & Target</th>
-                  <th>Item & Total Qty</th>
-                  <th>Model</th>
-                  <th>Status</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {batches.map((b) => (
-                  <tr key={b.id}>
-                    <td>
-                      <code className="mono-id">{b.batchNumber}</code>
-                      <div style={{ fontSize: 11, color: "#6B7280", fontFamily: "var(--font-mono)" }}>{new Date(b.createdAt).toLocaleString()}</div>
-                    </td>
-                    <td>{b.reqLevel} {b.college ? `(${b.college.code})` : ""}</td>
-                    <td><strong>{b.item.name}</strong> × {b.totalQuantity} {b.item.unit}</td>
-                    <td><code>{b.voucherModel}</code></td>
-                    <td><StatusBadge status={b.status} /></td>
-                    <td>
-                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                        {canApproveM21 && b.status === "SUBMITTED" && (
-                          <button onClick={() => approveBatch(b.id)} style={{ background: "#1A73E8", color: "#fff", border: "none" }}>
-                            <Check size={13} /> Approve (Model 21)
-                          </button>
-                        )}
-                        {canIssueM22 && b.status === "MODEL_21_APPROVED" && (
-                          <button onClick={() => issueBatch(b.id)} style={{ background: "#1E8449", color: "#fff", border: "none" }}>
-                            Issue Voucher (Model 22)
-                          </button>
-                        )}
-                        <button onClick={() => setInspectBatch(b)}>Inspect Allocations</button>
+          <table>
+            <thead>
+              <tr><th>Batch #</th><th>Target</th><th>Item, Size & Qty</th><th>Model</th><th>Status</th><th>Actions</th></tr>
+            </thead>
+            <tbody>
+              {batches.map((b) => (
+                <tr key={b.id}>
+                  <td>
+                    <code className="mono-id">{b.batchNumber}</code>
+                    <div style={{ fontSize: 11, color: "#6B7280", fontFamily: "var(--font-mono)" }}>{new Date(b.createdAt).toLocaleString()}</div>
+                  </td>
+                  <td>{b.targetGroupLabel || b.reqLevel}</td>
+                  <td>
+                    <strong>{b.item.name}</strong> × {b.totalQuantity} {b.item.unit}
+                    {(b.sizeBreakdown || b.colorSpec) && (
+                      <div style={{ fontSize: 11, color: "#1E40AF" }}>
+                        {b.sizeBreakdown ? `Size: ${b.sizeBreakdown}` : ""} {b.colorSpec ? `• ${b.colorSpec}` : ""}
                       </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
+                    )}
+                  </td>
+                  <td><code>{b.voucherModel}</code></td>
+                  <td><StatusBadge status={b.status} /></td>
+                  <td>
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      {canApproveM21 && b.status === "SUBMITTED" && (
+                        <button onClick={() => approveBatch(b.id)} style={{ background: "#1A73E8", color: "#fff", border: "none" }}>
+                          <Check size={13} /> Approve (Model 21)
+                        </button>
+                      )}
+                      {canIssueM22 && b.status === "MODEL_21_APPROVED" && (
+                        <button onClick={() => issueBatch(b.id)} style={{ background: "#1E8449", color: "#fff", border: "none" }}>
+                          Issue (Model 22)
+                        </button>
+                      )}
+                      <button onClick={() => setInspectBatch(b)}>Inspect</button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
 
-      {/* ==================== TAB 2: 3-TIER EFY BUDGETS ==================== */}
+      {/* ==================== TAB 2: OWN VS ROLLED-UP COUNTS ==================== */}
+      {subTab === "headcounts" && (
+        <div style={{ display: "grid", gap: 18 }}>
+          {hierarchy.university && (
+            <section style={{ background: "#F9FAFB", border: "1px solid #D1D5DB", borderTop: "4px solid #0D1B2A", borderRadius: 12, padding: 18 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
+                <h3 style={{ margin: 0 }}>Ethiopian Defence University — Staff & Student Roll-Up</h3>
+                {canEditUniversityOwn && (
+                  <button
+                    onClick={() =>
+                      setHeadcountTarget({
+                        orgUnitExtensionId: hierarchy.university?.unitId ?? undefined,
+                        unitLevel: "UNIVERSITY",
+                        code: "EDU-UNIV",
+                        name: "Ethiopian Defence University (Central Staff)",
+                        facilityProfile: "CENTRAL_ADMIN",
+                        initialCounts: hierarchy.university!.own,
+                      })
+                    }
+                    style={{ background: "#1A73E8", color: "#fff", border: "none" }}
+                  >
+                    Edit Central University Own Staff
+                  </button>
+                )}
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
+                <RollupCard title="Central University (Own)" accent="#0D1B2A" counts={hierarchy.university.own} />
+                <RollupCard title="From Colleges (Own Office)" accent="#1A73E8" counts={hierarchy.university.fromCollegesOwn} />
+                <RollupCard title="From All Departments" accent="#1ABC9C" counts={hierarchy.university.fromDepartments} />
+                <RollupCard title="GRAND TOTAL" accent="#1E8449" counts={hierarchy.university.grandTotal} highlight />
+              </div>
+            </section>
+          )}
+
+          {hierarchy.colleges.map((col) => (
+            <section key={col.orgUnitExtensionId} style={{ background: "#fff", border: "1px solid #E5E7EB", borderTop: "4px solid #1A73E8", borderRadius: 12, padding: 18 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
+                <h3 style={{ margin: 0 }}>{col.code} — {col.name}</h3>
+                {canEditCollegeOwn(col.collegeId) && (
+                  <button
+                    onClick={() =>
+                      setHeadcountTarget({
+                        orgUnitExtensionId: col.orgUnitExtensionId,
+                        collegeId: col.collegeId,
+                        unitLevel: "COLLEGE",
+                        code: col.code,
+                        name: `${col.name} (Own College Staff)`,
+                        facilityProfile: "CENTRAL_ADMIN",
+                        initialCounts: col.own,
+                      })
+                    }
+                    style={{ background: "#1A73E8", color: "#fff", border: "none" }}
+                  >
+                    Edit Own College Staff
+                  </button>
+                )}
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10, marginBottom: 14 }}>
+                <RollupCard title={`${col.code} Own Staff`} accent="#1A73E8" counts={col.own} />
+                <RollupCard title="From Departments" accent="#E67E22" counts={col.fromDepartments} />
+                <RollupCard title={`${col.code} Grand Total`} accent="#1E8449" counts={col.grandTotal} highlight />
+              </div>
+              <table>
+                <thead>
+                  <tr><th>Code</th><th>Department</th><th>Profile</th><th>Academic</th><th>Lab Asst</th><th>Admin</th><th>Other</th><th>Total Staff</th><th>Students</th></tr>
+                </thead>
+                <tbody>
+                  {col.departments.map((d) => (
+                    <tr key={d.orgUnitExtensionId}>
+                      <td><code className="mono-id">{d.code}</code></td>
+                      <td style={{ fontWeight: 600 }}>{d.name}</td>
+                      <td><code>{d.facilityProfile}</code></td>
+                      <td className="tabular-num">{d.own.academicStaffCount}</td>
+                      <td className="tabular-num">{d.own.labAssistantCount}</td>
+                      <td className="tabular-num">{d.own.adminStaffCount}</td>
+                      <td className="tabular-num">{d.own.otherEmployeeCount}</td>
+                      <td className="tabular-num" style={{ fontWeight: 700 }}>{d.own.totalStaff}</td>
+                      <td className="tabular-num" style={{ fontWeight: 700, color: "#1A73E8" }}>{d.own.totalStudents}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          ))}
+
+          {hierarchy.myDepartment && (
+            <section style={{ background: "#fff", border: "1px solid #E5E7EB", borderTop: "4px solid #1E8449", borderRadius: 12, padding: 18 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
+                <h3 style={{ margin: 0 }}>My Department: {hierarchy.myDepartment.code} — {hierarchy.myDepartment.name}</h3>
+                {canEditDeptOwn(hierarchy.myDepartment.departmentId) && (
+                  <button
+                    onClick={() =>
+                      setHeadcountTarget({
+                        orgUnitExtensionId: hierarchy.myDepartment!.orgUnitExtensionId,
+                        collegeId: hierarchy.myDepartment!.collegeId,
+                        departmentId: hierarchy.myDepartment!.departmentId,
+                        unitLevel: "DEPARTMENT",
+                        code: hierarchy.myDepartment!.code,
+                        name: hierarchy.myDepartment!.name,
+                        facilityProfile: hierarchy.myDepartment!.facilityProfile,
+                        initialCounts: hierarchy.myDepartment!.own,
+                      })
+                    }
+                    style={{ background: "#1E8449", color: "#fff", border: "none" }}
+                  >
+                    Edit My Dept Staff & Students
+                  </button>
+                )}
+              </div>
+              <RollupCard title={`${hierarchy.myDepartment.code} Own Counts`} accent="#1E8449" counts={hierarchy.myDepartment.own} highlight />
+            </section>
+          )}
+        </div>
+      )}
+
+      {/* ==================== TAB 3: 3-TIER EFY BUDGETS ==================== */}
       {subTab === "efy" && (
         <div style={{ display: "grid", gap: 16 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: "#F9FAFB", padding: 14, borderRadius: 10, border: "1px solid #E5E7EB" }}>
             <div style={{ fontSize: 13 }}>
-              Fixed Asset PIN Threshold (Proclamation 1333/2024):{" "}
-              <strong className="tabular-num">{assetThreshold.toLocaleString()} ETB</strong>
+              Fixed Asset PIN Threshold: <strong className="tabular-num">{assetThreshold.toLocaleString()} ETB</strong>
             </div>
-            {(user?.role === "ADMIN" || user?.role === "FINANCE") && (
-              <button onClick={editPinThreshold}>Edit PIN Threshold</button>
-            )}
+            {user?.role === "ADMIN" && <button onClick={editPinThreshold}>Edit PIN Threshold</button>}
           </div>
-
           <table>
             <thead>
-              <tr>
-                <th>Unit</th>
-                <th>Level</th>
-                <th>Approved</th>
-                <th>Pre-Encumbered</th>
-                <th>Encumbered</th>
-                <th>Actual Exp.</th>
-                <th>Available Appropriation</th>
-                {canAllocEfy && <th>Allocate</th>}
-              </tr>
+              <tr><th>Unit</th><th>Level</th><th>Approved</th><th>Pre-Enc.</th><th>Encumbered</th><th>Actual</th><th>Available</th>{canAllocEfy && <th>Action</th>}</tr>
             </thead>
             <tbody>
               {efyBudgets.map((b) => (
@@ -607,11 +784,7 @@ export default function DistributionPage() {
                     {b.availableAppropriation.toLocaleString()} ETB
                   </td>
                   {canAllocEfy && (
-                    <td>
-                      <button onClick={() => allocateEfyBudget(b)} style={{ fontSize: 12 }}>
-                        <Plus size={12} /> Allocate
-                      </button>
-                    </td>
+                    <td><button onClick={() => allocateEfyBudget(b)} style={{ fontSize: 12 }}><Plus size={12} /> Allocate</button></td>
                   )}
                 </tr>
               ))}
@@ -620,62 +793,6 @@ export default function DistributionPage() {
         </div>
       )}
 
-      {/* ==================== TAB 3: 24-DEPT HEADCOUNT REGISTRY ==================== */}
-      {subTab === "headcounts" && (
-        <table>
-          <thead>
-            <tr>
-              <th>Code</th>
-              <th>Unit Name</th>
-              <th>Level</th>
-              <th>Profile</th>
-              <th>Academic</th>
-              <th>Lab Asst</th>
-              <th>Admin</th>
-              <th>Students</th>
-              <th>Edit</th>
-            </tr>
-          </thead>
-          <tbody>
-            {units.map((u) => {
-              const hc = u.headcounts[0];
-              return (
-                <tr key={u.id}>
-                  <td><code className="mono-id">{u.code}</code></td>
-                  <td style={{ fontWeight: 600 }}>{u.name}</td>
-                  <td><code>{u.unitLevel}</code></td>
-                  <td><code>{u.facilityProfile}</code></td>
-                  <td className="tabular-num">{hc?.academicStaffCount ?? 0}</td>
-                  <td className="tabular-num">{hc?.labAssistantCount ?? 0}</td>
-                  <td className="tabular-num">{hc?.adminStaffCount ?? 0}</td>
-                  <td className="tabular-num">{hc?.studentCount ?? 0}</td>
-                  <td>
-                    <button
-                      onClick={() =>
-                        setHeadcountTarget({
-                          orgUnitExtensionId: u.id,
-                          collegeId: u.collegeId,
-                          departmentId: u.departmentId,
-                          unitLevel: u.unitLevel,
-                          code: u.code,
-                          name: u.name,
-                          facilityProfile: u.facilityProfile,
-                          initialCounts: hc,
-                        })
-                      }
-                      style={{ fontSize: 12 }}
-                    >
-                      Edit Counts
-                    </button>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      )}
-
-      {/* Inspect Batch & Printable Statutory Voucher Modal */}
       {inspectBatch && (
         <AppModal
           title={`${inspectBatch.batchNumber} — ${inspectBatch.voucherModel}`}
@@ -683,7 +800,7 @@ export default function DistributionPage() {
           accent="#1A73E8"
           onClose={() => setInspectBatch(null)}
         >
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 12 }}>
             <StatusBadge status={inspectBatch.status} />
             <button onClick={() => window.print()} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
               <Printer size={14} /> Print Voucher
@@ -691,15 +808,7 @@ export default function DistributionPage() {
           </div>
           <table>
             <thead>
-              <tr>
-                <th>Unit</th>
-                <th>Weight</th>
-                <th>Exact Quota</th>
-                <th>Remainder</th>
-                <th>Allocated</th>
-                <th>Issued</th>
-                <th>Voucher Ref</th>
-              </tr>
+              <tr><th>Unit</th><th>Weight</th><th>Exact</th><th>Rem</th><th>Allocated</th><th>Issued</th><th>Voucher</th></tr>
             </thead>
             <tbody>
               {inspectBatch.allocations.map((a) => (
@@ -725,6 +834,38 @@ export default function DistributionPage() {
           onSaved={loadAll}
         />
       )}
+    </div>
+  );
+}
+
+function RollupCard({
+  title,
+  counts,
+  accent,
+  highlight,
+}: {
+  title: string;
+  counts: HeadcountNumbers;
+  accent: string;
+  highlight?: boolean;
+}) {
+  return (
+    <div style={{ background: highlight ? "#F0FDF4" : "#FFFFFF", border: `1px solid ${highlight ? "#2ECC71" : "#E5E7EB"}`, borderTop: `3px solid ${accent}`, borderRadius: 10, padding: 14 }}>
+      <div style={{ fontSize: 12, fontWeight: 700, color: accent, marginBottom: 8 }}>{title}</div>
+      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
+        <span>Total Staff:</span>
+        <strong className="tabular-num">{counts.totalStaff}</strong>
+      </div>
+      <div style={{ fontSize: 11, color: "#6B7280", marginBottom: 6 }}>
+        Acad {counts.academicStaffCount} • Lab {counts.labAssistantCount} • Adm {counts.adminStaffCount} • Oth {counts.otherEmployeeCount}
+      </div>
+      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
+        <span>Total Students:</span>
+        <strong className="tabular-num" style={{ color: "#1A73E8" }}>{counts.totalStudents}</strong>
+      </div>
+      <div style={{ fontSize: 11, color: "#6B7280" }}>
+        UG {counts.studentCount} • PG {counts.postgradCount}
+      </div>
     </div>
   );
 }

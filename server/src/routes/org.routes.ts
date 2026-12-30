@@ -229,5 +229,36 @@ router.get(
     }
   }
 );
+/**
+ * GET /api/org/activity
+ * Returns activity logs strictly scoped to the caller's own organizational boundary:
+ *  - DEPT_HEAD / STAFF -> ONLY their own Department's activity
+ *  - COLLEGE_APPROVER  -> ONLY their own College + its Departments' activity
+ *  - UNIVERSITY_APPROVER / ADMIN / FINANCE / PROCUREMENT / STORE_KEEPER -> All activity
+ */
+router.get("/activity", async (req, res, next) => {
+  try {
+    const user = req.user!;
+    const where: Record<string, unknown> = {};
 
+    if (user.role === Role.DEPT_HEAD || user.role === Role.STAFF) {
+      where.departmentId = user.departmentId ?? "__none__";
+    } else if (user.role === Role.COLLEGE_APPROVER) {
+      where.collegeId = user.collegeId ?? "__none__";
+    }
+
+    const logs = await prisma.auditLog.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+      take: 100,
+      include: {
+        actor: { select: { username: true, fullName: true, role: true, avatarUrl: true } },
+      },
+    });
+
+    res.json({ logs });
+  } catch (err) {
+    next(err);
+  }
+});
 export default router;

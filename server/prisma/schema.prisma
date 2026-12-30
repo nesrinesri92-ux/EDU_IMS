@@ -5,6 +5,7 @@ generator client {
 
 datasource db {
   provider = "postgresql"
+    
 }
 
 // ==================== ENUMS ====================
@@ -274,6 +275,11 @@ model Item {
   @@index([type])
   @@index([categoryId])
   requisitionBatches      RequisitionBatch[]
+  isApparel       Boolean @default(false) // true for uniforms, gowns, shoes, coats, scrubs
+  sizeOptions     String?                 // e.g. "S, M, L, XL, XXL" or "38, 39, 40, 41, 42, 43, 44"
+  color           String?                 // e.g. "Navy Blue", "White", "Black"
+  brandOrMaterial String?                 // e.g. "100% Cotton Twill", "Genuine Leather"
+  specifications  String?                 // Full technical specs / care info
 }
 
 model Asset {
@@ -338,42 +344,46 @@ model MaintenanceRecord {
 // ==================== REQUEST & APPROVAL ENGINE ====================
 
 model Request {
-  id                 String          @id @default(cuid())
-  requestNumber      String          @unique
-  purpose            String
-  priority           RequestPriority @default(NORMAL)
-  neededByDate       DateTime?
-  status             RequestStatus   @default(PENDING_DEPT_HEAD)
-  totalEstimatedCost Decimal         @default(0) @db.Decimal(12, 2)
-  rejectionReason    String?
-  requesterId        String
-  collegeId          String
-  departmentId       String
-  submittedAt        DateTime        @default(now())
-  completedAt        DateTime?
-  updatedAt          DateTime        @updatedAt
-
-  requester          User            @relation("RequestRequester", fields: [requesterId], references: [id], onDelete: Restrict)
-  college            College         @relation(fields: [collegeId], references: [id], onDelete: Restrict)
-  department         Department      @relation(fields: [departmentId], references: [id], onDelete: Restrict)
-  lines              RequestLine[]
-  approvalSteps      ApprovalStep[]
-  stockMovements     StockMovement[]
-
-  @@index([status])
-  @@index([requesterId])
-  @@index([collegeId])
-  @@index([departmentId])
+  id                     String          @id @default(cuid())
+  requestNumber          String          @unique
+  // Tracks whether this request belongs to a DEPARTMENT, COLLEGE, or UNIVERSITY unit
+  requestLevel           OrgUnitLevel    @default(DEPARTMENT)
+  purpose                String
   necessityJustification String?
-  exceedsBudget          Boolean             @default(false)
-  remindWhenAvailable    Boolean             @default(false)
+  exceedsBudget          Boolean         @default(false)
+  remindWhenAvailable    Boolean         @default(false)
   reminderNotifiedAt     DateTime?
   fulfillmentRoute       String?
   paymentReference       String?
   paymentClearedAt       DateTime?
   driverName             String?
   driverPlate            String?
+  priority               RequestPriority @default(NORMAL)
+  neededByDate           DateTime?
+  status                 RequestStatus   @default(PENDING_DEPT_HEAD)
+  totalEstimatedCost     Decimal         @default(0) @db.Decimal(12, 2)
+  rejectionReason        String?
+  requesterId            String
+  // Nullable so UNIVERSITY-level requests don't need a fake college/department
+  collegeId              String?
+  departmentId           String?
+  submittedAt            DateTime        @default(now())
+  completedAt            DateTime?
+  updatedAt              DateTime        @updatedAt
+
+  requester              User                @relation("RequestRequester", fields: [requesterId], references: [id], onDelete: Restrict)
+  college                College?            @relation(fields: [collegeId], references: [id], onDelete: SetNull)
+  department             Department?         @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  lines                  RequestLine[]
+  approvalSteps          ApprovalStep[]
+  stockMovements         StockMovement[]
   budgetTransactions     BudgetTransaction[]
+
+  @@index([status])
+  @@index([requesterId])
+  @@index([collegeId])
+  @@index([departmentId])
+  @@index([requestLevel])
 }
 
 model RequestLine {
@@ -391,6 +401,8 @@ model RequestLine {
   poLines           PurchaseOrderLine[]
 
   @@unique([requestId, itemId])
+  requestedSize   String?                 // e.g. "L", "42", or "M: 3, L: 5"
+  requestedColor  String?                 // e.g. "Navy Blue", "Black"
 }
 
 model ApprovalStep {
@@ -535,18 +547,24 @@ model StockMovement {
 }
 
 model AuditLog {
-  id         String   @id @default(cuid())
-  actorId    String?
-  action     String
-  entityType String
-  entityId   String?
-  details    Json?
-  createdAt  DateTime @default(now())
+  id           String        @id @default(cuid())
+  actorId      String?
+  action       String
+  entityType   String
+  entityId     String?
+  // Scope metadata so each unit ONLY sees its own activity
+  unitLevel    OrgUnitLevel?
+  collegeId    String?
+  departmentId String?
+  details      Json?
+  createdAt    DateTime      @default(now())
 
-  actor      User?    @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+  actor        User?         @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
 
   @@index([entityType, createdAt])
   @@index([actorId])
+  @@index([collegeId, createdAt])
+  @@index([departmentId, createdAt])
 }
 
 model SystemSetting {

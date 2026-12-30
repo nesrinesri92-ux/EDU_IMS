@@ -10,6 +10,7 @@ import { ToastProvider } from "./context/ToastContext";
 import { ModalProvider } from "./context/ModalContext";
 import { apiFetch } from "./lib/api";
 import UserAvatar from "./components/UserAvatar";
+ import ActivityPage from "./pages/ActivityPage";
  
 import ShimmerLoader from "./components/ShimmerLoader";
 import AppModal from "./components/AppModal";
@@ -31,7 +32,7 @@ import { EduLogoImage } from "./components/EduEmblems";
 type Tab =
   | "home" | "catalogue" | "assets" | "maintenance" | "requests"
   | "procurement" | "finance" | "supplierPortal" | "ledger"
-  | "users" | "org" | "audit" | "account"| "distribution";
+  | "users" | "org" | "audit" | "account"| "distribution"| "activity";
 
 interface AppNotification {
   id: string;
@@ -152,7 +153,7 @@ const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const finAlertCount = unseenNotifs.filter((n) => n.targetTab === "finance").length;
   const supAlertCount = unseenNotifs.filter((n) => n.targetTab === "supplierPortal").length;
   const totalUnseen = unseenNotifs.length;
-
+const canSeeDistribution = ["ADMIN", "UNIVERSITY_APPROVER", "COLLEGE_APPROVER", "DEPT_HEAD"].includes(user.role);
   const isAdmin = user.role === "ADMIN";
   const isSupplier = user.role === "SUPPLIER";
   const canSeeCatalogue = !isSupplier && !isAdmin;
@@ -162,14 +163,19 @@ const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const canSeeLedger = user.role === "STORE_KEEPER";
   const canSeeProcurement = ["ADMIN", "PROCUREMENT", "STORE_KEEPER", "UNIVERSITY_APPROVER"].includes(user.role);
   const canSeeFinance = ["FINANCE", "COLLEGE_APPROVER", "UNIVERSITY_APPROVER"].includes(user.role);
-   const canSeeDistribution = !isSupplier;
+ //  const canSeeDistribution = !isSupplier;
   const navItems: Array<{ id: Tab; label: string; icon: ReactNode; badge?: number }> = [
     { id: "home", label: "Overview", icon: <LayoutDashboard size={17} /> },
     ...(isSupplier ? [{ id: "supplierPortal" as Tab, label: "Supplier Portal", icon: <Truck size={17} />, badge: supAlertCount }] : []),
+    ...(!isSupplier
+  ? [
+    ]
+  : []),
     ...(canSeeCatalogue ? [{ id: "catalogue" as Tab, label: "Catalogue", icon: <Package size={17} /> }] : []),
     ...(canSeeAssets ? [{ id: "assets" as Tab, label: "Assets & Barcodes", icon: <Cpu size={17} /> }] : []),
     ...(canSeeMaintenance ? [{ id: "maintenance" as Tab, label: "Service & Garage", icon: <Wrench size={17} /> }] : []),
     ...(canSeeRequests ? [{ id: "requests" as Tab, label: "Requests", icon: <ClipboardList size={17} />, badge: reqAlertCount }] : []),
+    ...(canSeeDistribution ? [{ id: "distribution" as Tab, label: "Distribution & EFY", icon: <Layers size={17} /> }] : []),
     ...(canSeeProcurement
       ? [{
           id: "procurement" as Tab,
@@ -377,7 +383,7 @@ const [logoUrl, setLogoUrl] = useState<string | null>(null);
 
         <main style={{ flex: 1, padding: 26 }}>
           <div style={{ maxWidth: 1260, margin: "0 auto", background: "#ffffff", borderRadius: 12, padding: 24, border: "1px solid #E5E7EB", boxShadow: "0 1px 4px rgba(13, 27, 42, 0.05)" }}>
-            {tab === "home" && <DashboardPage onNavigate={(t: Tab) => setTab(t)} />}
+            {tab === "home" && <DashboardPage onNavigate={(target) => setTab(target)} />}
             {tab === "supplierPortal" && isSupplier && <SupplierPortalPage />}
             {tab === "catalogue" && canSeeCatalogue && <CataloguePage />}
             {tab === "assets" && canSeeAssets && <AssetsCenterPage />}
@@ -390,7 +396,10 @@ const [logoUrl, setLogoUrl] = useState<string | null>(null);
             {tab === "org" && isAdmin && <AdminOrgPage onBrandingChanged={loadBranding} />}
             {tab === "audit" && isAdmin && <AuditLogPage />}
             {tab === "account" && <AccountPage />}
-            {tab === "distribution" && canSeeDistribution && <DistributionPage />}    
+               
+        
+            {tab === "distribution" && canSeeDistribution && <DistributionPage />}
+            {tab === "activity" && !isSupplier && <ActivityPage />}
           </div>
         </main>
       </div>

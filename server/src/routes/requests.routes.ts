@@ -137,11 +137,71 @@ const requestBodySchema = z.object({
         itemId: z.string().min(1),
         quantityRequested: z.coerce.number().int().min(1),
         notes: z.string().trim().max(200).optional(),
+        requestedSize: z.string().trim().max(120).optional(),
+requestedColor: z.string().trim().max(80).optional(),
       })
     )
     .min(1, "Add at least one item"),
 });
+router.post("/propose-item", async (req, res, next) => {
+  try {
+    const input = z
+      .object({
+        name: z.string().trim().min(2).max(120),
+        categoryName: z.string().trim().min(2).default("Office Stationery"),
+        unit: z.string().trim().min(1).default("pcs"),
+        estimatedUnitCost: z.coerce.number().min(0).default(0),
+        isApparel: z.boolean().default(false),
+        sizeOptions: z.string().trim().max(150).optional(),
+        color: z.string().trim().max(80).optional(),
+        brandOrMaterial: z.string().trim().max(120).optional(),
+        specifications: z.string().trim().max(400).optional(),
+      })
+      .parse(req.body);
 
+    const cat = await prisma.category.upsert({
+      where: { name: input.categoryName },
+      update: {},
+      create: { name: input.categoryName },
+    });
+
+    const sku = `REQ-${Date.now().toString().slice(-6)}`;
+    const item = await prisma.item.create({
+      data: {
+        sku,
+        name: input.name,
+        type: "CONSUMABLE",
+        unit: input.unit,
+        storageLocation: "Pending Store Intake",
+        reorderLevel: 1,
+        currentStock: 0,
+        estimatedUnitCost: input.estimatedUnitCost.toFixed(2),
+        categoryId: cat.id,
+        isApparel: input.isApparel,
+        sizeOptions: input.sizeOptions || null,
+        color: input.color || null,
+        brandOrMaterial: input.brandOrMaterial || null,
+        specifications: input.specifications || null,
+      },
+    });
+
+    await recordAudit({
+      actorId: req.user!.id,
+      action: "NEW_ITEM_PROPOSED",
+      entityType: "Item",
+      entityId: item.id,
+      collegeId: req.user!.collegeId,
+      departmentId: req.user!.departmentId,
+      details: { sku: item.sku, name: item.name },
+    });
+
+    res.status(201).json({
+      item: { ...item, estimatedUnitCost: Number(item.estimatedUnitCost) },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
 router.post("/", async (req, res, next) => {
   try {
     const input = requestBodySchema.parse(req.body);
