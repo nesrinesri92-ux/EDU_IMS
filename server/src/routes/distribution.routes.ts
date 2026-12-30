@@ -27,19 +27,29 @@ import { applyConsumableMovement, type TxClient } from "../services/stock.servic
 const router = Router();
 router.use(requireAuth);
 
-// External suppliers never see internal university structure, headcounts, or distributions
+// Restricted strictly to Approval Users
 router.use((req, _res, next) => {
-  if (req.user!.role === Role.SUPPLIER) {
-    return next(new AppError(403, "Suppliers cannot access internal distribution."));
+  const allowed: Role[] = [
+    Role.ADMIN,
+    Role.UNIVERSITY_APPROVER,
+    Role.COLLEGE_APPROVER,
+    Role.DEPT_HEAD,
+  ];
+  if (!allowed.includes(req.user!.role)) {
+    return next(
+      new AppError(403, "Distribution & EFY Governance is restricted to Approval Users.")
+    );
   }
   next();
 });
 
 /**
- * Helper: loads all OrgUnitExtension rows + their headcounts for a given EFY & semester.
- * Used by BOTH /hierarchy (roll-up display) and /preview (Hamilton math).
+ * Loads all active OrgUnitExtension rows + their headcount snapshot for an EFY/semester.
  */
-async function loadOrgHeadcountRows(fiscalYearEFY: string, semester: number): Promise<OrgUnitHeadcountRow[]> {
+async function loadOrgHeadcountRows(
+  fiscalYearEFY: string,
+  semester: number
+): Promise<OrgUnitHeadcountRow[]> {
   const units = await prisma.orgUnitExtension.findMany({
     where: { isActive: true },
     orderBy: [{ unitLevel: "asc" }, { code: "asc" }],
@@ -77,6 +87,7 @@ async function loadOrgHeadcountRows(fiscalYearEFY: string, semester: number): Pr
 
 /**
  * GET /api/distribution/hierarchy
+ * Returns strictly scoped Own vs Rolled-Up Staff & Student totals.
  */
 router.get("/hierarchy", async (req, res, next) => {
   try {
@@ -96,6 +107,7 @@ router.get("/hierarchy", async (req, res, next) => {
 
 /**
  * GET /api/distribution/taxonomy
+ * Raw org unit extensions scoped by role.
  */
 router.get("/taxonomy", async (req, res, next) => {
   try {
@@ -105,7 +117,7 @@ router.get("/taxonomy", async (req, res, next) => {
     const user = req.user!;
 
     const where: Record<string, unknown> = { isActive: true };
-    if (user.role === Role.DEPT_HEAD || user.role === Role.STAFF) {
+    if (user.role === Role.DEPT_HEAD) {
       where.departmentId = user.departmentId ?? "__none__";
     } else if (user.role === Role.COLLEGE_APPROVER) {
       where.collegeId = user.collegeId ?? "__none__";
@@ -161,6 +173,10 @@ const headcountSchema = z.object({
   otherEmployeeCount: z.coerce.number().int().min(0).default(0),
 });
 
+/**
+ * POST /api/distribution/headcounts
+ * Allows each unit to register/edit ONLY its own Staff & Student counts.
+ */
 router.post(
   "/headcounts",
   requireRoles(Role.ADMIN, Role.UNIVERSITY_APPROVER, Role.COLLEGE_APPROVER, Role.DEPT_HEAD),
@@ -281,22 +297,63 @@ router.get("/rules", async (_req, res, next) => {
   }
 });
 
+type TargetLevelMode = "UNIVERSITY_STAFF" | "COLLEGE" | "DEPARTMENT";
+
 async function loadTargetUnits(params: {
-  targetLevel: "UNIVERSITY_STAFF" | "COLLEGE" | "DEPARTMENT";
+  targetLevel: TargetLevelMode;
   parentCollegeId?: string | null;
   targetCodes?: string[];
   fiscalYearEFY: string;
   semester: number;
 }): Promise<HeadcountUnitInput[]> {
+  if (params.targetLevel === "UNIVERSITY_STAFF") {
+    const univ = await prisma.orgUnitExtension.findMany({
+      where: { isActive: true, unitLevel: OrgUnitLevel.UNIVERSITY },
+      include: {
+        headcounts: {
+          where: { fiscalYearEFY: params.fiscalYearEFY, semester: params.semester },
+          take: 1,
+        },
+      },
+    });
+    if (univ.length > 0) {
+      const u = univ[0];
+      const hc = u.headcounts[0];
+      return [
+        {
+          unitCode: u.code,
+          unitName: `${u.name} (Central Employees)`,
+          collegeId: null,
+          departmentId: null,
+          facilityProfile: u.facilityProfile,
+          academicStaffCount: hc?.academicStaffCount ?? 1,
+          labAssistantCount: hc?.labAssistantCount ?? 0,
+          adminStaffCount: hc?.adminStaffCount ?? 1,
+          studentCount: hc?.studentCount ?? 0,
+          postgradCount: hc?.postgradCount ?? 0,
+        },
+      ];
+    }
+    return [
+      {
+        unitCode: "EDU-UNIV",
+        unitName: "Central University Employees",
+        collegeId: null,
+        departmentId: null,
+        facilityProfile: FacilityProfile.CENTRAL_ADMIN,
+        academicStaffCount: 1,
+        labAssistantCount: 0,
+        adminStaffCount: 1,
+        studentCount: 0,
+        postgradCount: 0,
+      },
+    ];
+  }
+
   const extensions = await prisma.orgUnitExtension.findMany({
     where: {
       isActive: true,
-      unitLevel:
-        params.targetLevel === "UNIVERSITY_STAFF"
-          ? OrgUnitLevel.UNIVERSITY
-          : params.targetLevel === "COLLEGE"
-          ? OrgUnitLevel.COLLEGE
-          : OrgUnitLevel.DEPARTMENT,
+      unitLevel: params.targetLevel === "COLLEGE" ? OrgUnitLevel.COLLEGE : OrgUnitLevel.DEPARTMENT,
       ...(params.parentCollegeId ? { collegeId: params.parentCollegeId } : {}),
       ...(params.targetCodes && params.targetCodes.length > 0
         ? { code: { in: params.targetCodes } }
@@ -406,9 +463,16 @@ router.get("/batches", async (req, res, next) => {
     const user = req.user!;
     const where: Record<string, unknown> = {};
     if (user.role === Role.DEPT_HEAD && user.departmentId) {
-      where.departmentId = user.departmentId;
+      where.OR = [
+        { departmentId: user.departmentId },
+        { allocations: { some: { targetDepartmentId: user.departmentId } } },
+      ];
     } else if (user.role === Role.COLLEGE_APPROVER && user.collegeId) {
-      where.OR = [{ collegeId: user.collegeId }, { reqLevel: OrgUnitLevel.UNIVERSITY }];
+      where.OR = [
+        { collegeId: user.collegeId },
+        { reqLevel: OrgUnitLevel.UNIVERSITY },
+        { allocations: { some: { targetCollegeId: user.collegeId } } },
+      ];
     }
 
     const batches = await prisma.requisitionBatch.findMany({
@@ -435,13 +499,7 @@ router.get("/batches", async (req, res, next) => {
 
 router.post(
   "/batches",
-  requireRoles(
-    Role.ADMIN,
-    Role.UNIVERSITY_APPROVER,
-    Role.PROCUREMENT,
-    Role.COLLEGE_APPROVER,
-    Role.DEPT_HEAD
-  ),
+  requireRoles(Role.ADMIN, Role.UNIVERSITY_APPROVER, Role.COLLEGE_APPROVER, Role.DEPT_HEAD),
   async (req, res, next) => {
     try {
       const input = previewSchema
@@ -449,6 +507,9 @@ router.post(
           itemId: z.string().min(1),
           reqLevel: z.enum(["UNIVERSITY", "COLLEGE", "DEPARTMENT"]),
           parentReqId: z.string().nullable().optional(),
+          targetGroupLabel: z.string().trim().max(120).optional(),
+          sizeBreakdown: z.string().trim().max(160).optional(),
+          colorSpec: z.string().trim().max(80).optional(),
           notes: z.string().trim().max(300).optional(),
         })
         .parse(req.body);
@@ -501,7 +562,9 @@ router.post(
         const estimatedCost = Number(item.estimatedUnitCost) * input.totalQuantity;
 
         const unitKey =
-          input.reqLevel === "DEPARTMENT" && req.user!.departmentId
+          input.targetLevel === "UNIVERSITY_STAFF" || input.reqLevel === "UNIVERSITY"
+            ? "UNIV"
+            : input.reqLevel === "DEPARTMENT" && req.user!.departmentId
             ? `DEPT:${req.user!.departmentId}`
             : input.parentCollegeId
             ? `COL:${input.parentCollegeId}`
@@ -528,6 +591,14 @@ router.post(
           });
         }
 
+        const resolvedCollegeId =
+          input.reqLevel === "UNIVERSITY"
+            ? null
+            : input.parentCollegeId ?? req.user!.collegeId ?? null;
+
+        const resolvedDeptId =
+          input.reqLevel === "DEPARTMENT" ? req.user!.departmentId ?? null : null;
+
         return tx.requisitionBatch.create({
           data: {
             batchNumber,
@@ -539,9 +610,12 @@ router.post(
             status: BatchStatus.SUBMITTED,
             totalQuantity: input.totalQuantity,
             unitCost: item.estimatedUnitCost,
+            targetGroupLabel: input.targetGroupLabel ?? null,
+            sizeBreakdown: input.sizeBreakdown || null,
+            colorSpec: input.colorSpec || null,
             notes: input.notes || null,
-            collegeId: input.parentCollegeId ?? req.user!.collegeId,
-            departmentId: input.reqLevel === "DEPARTMENT" ? req.user!.departmentId : null,
+            collegeId: resolvedCollegeId,
+            departmentId: resolvedDeptId,
             itemId: item.id,
             ruleId: input.ruleId ?? null,
             createdById: req.user!.id,
@@ -570,7 +644,11 @@ router.post(
         unitLevel: batch.reqLevel,
         collegeId: batch.collegeId,
         departmentId: batch.departmentId,
-        details: { batchNumber: batch.batchNumber, totalQuantity: batch.totalQuantity },
+        details: {
+          batchNumber: batch.batchNumber,
+          totalQuantity: batch.totalQuantity,
+          sizeBreakdown: input.sizeBreakdown || null,
+        },
       });
 
       res.status(201).json({ batch });
@@ -642,7 +720,7 @@ router.post(
 
 router.post(
   "/batches/:id/issue",
-  requireRoles(Role.STORE_KEEPER, Role.COLLEGE_APPROVER),
+  requireRoles(Role.ADMIN, Role.UNIVERSITY_APPROVER, Role.COLLEGE_APPROVER, Role.DEPT_HEAD),
   async (req, res, next) => {
     try {
       const id = String(req.params.id);
@@ -688,9 +766,7 @@ router.post(
 
             for (let i = 0; i < alloc.allocatedQty; i++) {
               const needsPin = Number(batch.unitCost) >= assetThreshold;
-              const pin = needsPin
-                ? `EDU-PIN-${String(++assetSeq).padStart(5, "0")}`
-                : undefined;
+              const pin = needsPin ? `EDU-PIN-${String(++assetSeq).padStart(5, "0")}` : undefined;
 
               if (existingAvail[i]) {
                 await tx.asset.update({
@@ -717,13 +793,16 @@ router.post(
                     ...(pin ? { pinCode: pin } : {}),
                   },
                 });
+                const freshItem = await tx.item.findUniqueOrThrow({
+                  where: { id: batch.itemId },
+                });
                 await tx.stockMovement.create({
                   data: {
                     itemId: batch.itemId,
                     assetId: createdAsset.id,
                     type: MovementType.OUT,
                     quantityDelta: -1,
-                    balanceAfter: batch.item.currentStock,
+                    balanceAfter: freshItem.currentStock,
                     reason: `Model 22 Asset Issue (${voucherRef})`,
                     performedById: req.user!.id,
                     voucherModel: "MODEL_22",

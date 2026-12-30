@@ -133,7 +133,7 @@ interface EfyBudgetRow {
   department: { id: string; code: string; name: string; collegeId: string } | null;
 }
 
-type SubTab = "headcounts" | "planner" | "efy";
+type SubTab = "planner" | "headcounts" | "efy";
 type TargetPreset = "ACADEMIC" | "LAB" | "ADMIN" | "STUDENT" | "ALL_STAFF" | "SAVED_RULE";
 
 export default function DistributionPage() {
@@ -141,7 +141,9 @@ export default function DistributionPage() {
   const toast = useToast();
   const modal = useModal();
 
-  const [subTab, setSubTab] = useState<SubTab>("planner");
+  const [subTab, setSubTab] = useState<SubTab>(
+    user?.role === "DEPT_HEAD" ? "headcounts" : "planner"
+  );
   const [loading, setLoading] = useState(true);
   const [hierarchy, setHierarchy] = useState<HierarchyResponse | null>(null);
   const [units, setUnits] = useState<OrgUnitExt[]>([]);
@@ -150,6 +152,7 @@ export default function DistributionPage() {
   const [batches, setBatches] = useState<BatchRow[]>([]);
   const [efyBudgets, setEfyBudgets] = useState<EfyBudgetRow[]>([]);
   const [assetThreshold, setAssetThreshold] = useState(1000);
+  const [sortOrder, setSortOrder] = useState<"desc" | "asc">("desc");
 
   // Planner form state
   const [targetLevel, setTargetLevel] = useState<"UNIVERSITY_STAFF" | "COLLEGE" | "DEPARTMENT">(
@@ -249,7 +252,7 @@ export default function DistributionPage() {
         }),
       });
       setPreview(res);
-      toast.success("Hamilton split preview ready!");
+      toast.success("Hamilton split preview calculated.");
     } catch (error) {
       setPreview(null);
       toast.error(error instanceof Error ? error.message : "Preview failed");
@@ -372,26 +375,33 @@ export default function DistributionPage() {
   );
   const selectableUnits = targetLevel === "COLLEGE" ? colleges : departments;
 
-  const canCreateBatch = ["ADMIN", "UNIVERSITY_APPROVER", "COLLEGE_APPROVER", "DEPT_HEAD"].includes(user?.role ?? "");
+  const canCreateBatch = ["ADMIN", "UNIVERSITY_APPROVER", "COLLEGE_APPROVER"].includes(user?.role ?? "");
   const canApproveM21 = ["ADMIN", "UNIVERSITY_APPROVER", "COLLEGE_APPROVER"].includes(user?.role ?? "");
   const canIssueM22 = ["COLLEGE_APPROVER", "ADMIN"].includes(user?.role ?? "");
   const canAllocEfy = ["UNIVERSITY_APPROVER", "COLLEGE_APPROVER"].includes(user?.role ?? "");
 
+  const sortedBatches = [...batches].sort((a, b) =>
+    sortOrder === "desc"
+      ? new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      : new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+  );
+
   return (
     <div>
+      {/* Single Clean Header + 3 Non-Repetitive Sub-Tabs */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 18 }}>
         <div>
-          <h2 style={{ margin: 0 }}>Approval Distribution Center & EFY Budgets</h2>
+          <h2 style={{ margin: 0 }}>Distribution & EFY Governance</h2>
           <div style={{ fontSize: 13, color: "#6B7280", marginTop: 2 }}>
-            Restricted to approval users • Active Fiscal Year: <strong>2019 EFY</strong>
+            Approval users only • Active Year: <strong>2019 EFY</strong>
           </div>
         </div>
-        <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <button
             onClick={() => setSubTab("planner")}
             style={{ background: subTab === "planner" ? "#1A73E8" : "#fff", color: subTab === "planner" ? "#fff" : "#1F2937", borderColor: subTab === "planner" ? "#1A73E8" : "#D1D5DB", display: "inline-flex", alignItems: "center", gap: 6 }}
           >
-            <Layers size={15} /> Distribution Planner
+            <Layers size={15} /> Planner & Batches
           </button>
           <button
             onClick={() => setSubTab("headcounts")}
@@ -403,24 +413,21 @@ export default function DistributionPage() {
             onClick={() => setSubTab("efy")}
             style={{ background: subTab === "efy" ? "#1A73E8" : "#fff", color: subTab === "efy" ? "#fff" : "#1F2937", borderColor: subTab === "efy" ? "#1A73E8" : "#D1D5DB", display: "inline-flex", alignItems: "center", gap: 6 }}
           >
-            <Wallet size={15} /> 3-Tier EFY Budgets
+            <Wallet size={15} /> EFY Budgets
           </button>
         </div>
       </div>
 
-      {/* ==================== TAB 1: MODERN HAMILTON DISTRIBUTION PLANNER ==================== */}
+      {/* ==================== TAB 1: PLANNER & BATCHES ==================== */}
       {subTab === "planner" && (
         <div style={{ display: "grid", gap: 20 }}>
           {canCreateBatch && (
             <form onSubmit={createBatch} style={{ background: "#F9FAFB", border: "1px solid #E5E7EB", borderRadius: 14, padding: 20, display: "grid", gap: 14 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <strong style={{ fontSize: 16, color: "#0D1B2A" }}>Create Pooled Distribution (Model 20)</strong>
-                <span style={{ fontSize: 12, color: "#6B7280" }}>Hamilton Largest-Remainder Method</span>
-              </div>
+              <strong style={{ fontSize: 15, color: "#0D1B2A" }}>Create Pooled Distribution (Model 20)</strong>
 
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(185px, 1fr))", gap: 12 }}>
                 <label style={{ display: "grid", gap: 4, fontSize: 12, fontWeight: 600 }}>
-                  Distribute To Level
+                  Distribute To
                   <select
                     value={targetLevel}
                     onChange={(e) => {
@@ -429,9 +436,13 @@ export default function DistributionPage() {
                       setPreview(null);
                     }}
                   >
-                    <option value="UNIVERSITY_STAFF">Central University Employees</option>
-                    <option value="COLLEGE">University → Colleges (CBSS/CoHS/CoE)</option>
-                    <option value="DEPARTMENT">College → Departments (24)</option>
+                    {user?.role !== "COLLEGE_APPROVER" && (
+                      <>
+                        <option value="UNIVERSITY_STAFF">Central University Employees</option>
+                        <option value="COLLEGE">University → Colleges (3)</option>
+                      </>
+                    )}
+                    <option value="DEPARTMENT">College → Departments</option>
                   </select>
                 </label>
 
@@ -454,7 +465,7 @@ export default function DistributionPage() {
                 )}
 
                 <label style={{ display: "grid", gap: 4, fontSize: 12, fontWeight: 600 }}>
-                  Item (Uniform / Gown / Shoes / Material)
+                  Item
                   <select
                     value={itemId}
                     onChange={(e) => {
@@ -464,9 +475,7 @@ export default function DistributionPage() {
                     }}
                   >
                     {items.map((i) => (
-                      <option key={i.id} value={i.id}>
-                        {i.name} (Stock: {i.currentStock})
-                      </option>
+                      <option key={i.id} value={i.id}>{i.name} (Stock: {i.currentStock})</option>
                     ))}
                   </select>
                 </label>
@@ -477,14 +486,14 @@ export default function DistributionPage() {
                 </label>
 
                 <label style={{ display: "grid", gap: 4, fontSize: 12, fontWeight: 600 }}>
-                  Target Beneficiary Group
+                  Target Group
                   <select value={preset} onChange={(e) => setPreset(e.target.value as TargetPreset)}>
-                    <option value="ACADEMIC">Academic / Teaching Staff</option>
-                    <option value="LAB">Lab Assistants (Strict Non-Zero)</option>
-                    <option value="ADMIN">Admin / Office Staff</option>
+                    <option value="ACADEMIC">Academic Staff</option>
+                    <option value="LAB">Lab Assistants (Strict)</option>
+                    <option value="ADMIN">Admin Staff</option>
                     <option value="STUDENT">Students (UG + PG)</option>
-                    <option value="ALL_STAFF">All Staff (Acad + Lab + Admin)</option>
-                    <option value="SAVED_RULE">Saved Statutory Rule</option>
+                    <option value="ALL_STAFF">All Staff</option>
+                    <option value="SAVED_RULE">Saved Rule</option>
                   </select>
                 </label>
 
@@ -503,15 +512,11 @@ export default function DistributionPage() {
                 )}
               </div>
 
-              {/* Dynamic Item Full Info & Apparel Size/Color Card */}
               {selectedItem && (
-                <div style={{ background: "#FFFFFF", border: "1px solid #BFDBFE", borderLeft: "4px solid #1A73E8", borderRadius: 10, padding: 12, display: "grid", gap: 8 }}>
+                <div style={{ background: "#fff", border: "1px solid #BFDBFE", borderLeft: "4px solid #1A73E8", borderRadius: 10, padding: 12, display: "grid", gap: 8 }}>
                   <div style={{ fontSize: 13 }}>
-                    <strong>{selectedItem.name}</strong> •{" "}
-                    <code className="mono-id">{selectedItem.sku}</code> •{" "}
-                    <span style={{ color: "#4F5B67" }}>
-                      {selectedItem.brandOrMaterial || "Standard University Spec"}
-                    </span>
+                    <strong>{selectedItem.name}</strong> • <code className="mono-id">{selectedItem.sku}</code>
+                    {selectedItem.brandOrMaterial && ` • ${selectedItem.brandOrMaterial}`}
                   </div>
                   {selectedItem.specifications && (
                     <div style={{ fontSize: 12, color: "#4F5B67" }}>{selectedItem.specifications}</div>
@@ -519,12 +524,12 @@ export default function DistributionPage() {
                   {(selectedItem.isApparel || selectedItem.sizeOptions || selectedItem.color) && (
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 8 }}>
                       <input
-                        placeholder={`Size Breakdown (e.g. ${selectedItem.sizeOptions || "M: 10, L: 15, XL: 5"})`}
+                        placeholder={`Sizes (${selectedItem.sizeOptions || "M: 10, L: 15"})`}
                         value={sizeBreakdown}
                         onChange={(e) => setSizeBreakdown(e.target.value)}
                       />
                       <input
-                        placeholder={`Color (e.g. ${selectedItem.color || "Navy Blue / White"})`}
+                        placeholder={`Color (${selectedItem.color || "Navy Blue"})`}
                         value={colorSpec}
                         onChange={(e) => setColorSpec(e.target.value)}
                       />
@@ -533,46 +538,44 @@ export default function DistributionPage() {
                 </div>
               )}
 
-              {targetLevel !== "UNIVERSITY_STAFF" && (
-                <div>
-                  <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
-                    Target Units ({selectedCodes.length === 0 ? "All Eligible" : `${selectedCodes.length} Selected`}):
-                  </div>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                    {selectableUnits.map((u) => {
-                      const checked = selectedCodes.includes(u.code);
-                      return (
-                        <label key={u.id} style={{ fontSize: 12, padding: "4px 9px", borderRadius: 6, border: `1px solid ${checked ? "#1A73E8" : "#D1D5DB"}`, background: checked ? "#DBEAFE" : "#fff", cursor: "pointer" }}>
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={(e) =>
-                              setSelectedCodes((prev) =>
-                                e.target.checked ? [...prev, u.code] : prev.filter((c) => c !== u.code)
-                              )
-                            }
-                            style={{ marginRight: 5 }}
-                          />
-                          {u.code}
-                        </label>
-                      );
-                    })}
-                  </div>
+              {targetLevel !== "UNIVERSITY_STAFF" && selectableUnits.length > 0 && (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+                  <span style={{ fontSize: 12, fontWeight: 600, marginRight: 4 }}>
+                    Units ({selectedCodes.length === 0 ? "All" : selectedCodes.length}):
+                  </span>
+                  {selectableUnits.map((u) => {
+                    const checked = selectedCodes.includes(u.code);
+                    return (
+                      <label key={u.id} style={{ fontSize: 12, padding: "4px 9px", borderRadius: 6, border: `1px solid ${checked ? "#1A73E8" : "#D1D5DB"}`, background: checked ? "#DBEAFE" : "#fff", cursor: "pointer" }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) =>
+                            setSelectedCodes((prev) =>
+                              e.target.checked ? [...prev, u.code] : prev.filter((c) => c !== u.code)
+                            )
+                          }
+                          style={{ marginRight: 5 }}
+                        />
+                        {u.code}
+                      </label>
+                    );
+                  })}
                 </div>
               )}
 
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-                <input placeholder="Batch justification / distribution notes..." value={notes} onChange={(e) => setNotes(e.target.value)} style={{ flex: 1, minWidth: 220 }} />
-                <button type="button" onClick={runPreview}>Preview Hamilton Split</button>
+                <input placeholder="Notes / justification..." value={notes} onChange={(e) => setNotes(e.target.value)} style={{ flex: 1, minWidth: 220 }} />
+                <button type="button" onClick={runPreview}>Preview Split</button>
                 <button type="submit" style={{ background: "#1A73E8", color: "#fff", border: "none", fontWeight: 600 }}>
-                  Create & Notify Receivers (Model 20)
+                  Create Batch (Model 20)
                 </button>
               </div>
 
               {preview && (
                 <div style={{ background: "#fff", border: "1px solid #D1D5DB", borderRadius: 10, padding: 14 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8, fontSize: 13 }}>
-                    <strong>Audit Preview ({preview.eligibleUnitCount} eligible, floor {preview.floorApplied})</strong>
+                    <strong>Preview ({preview.eligibleUnitCount} eligible)</strong>
                     {preview.excludedUnitCodes.length > 0 && (
                       <span style={{ color: "#E67E22" }}>Excluded: {preview.excludedUnitCodes.join(", ")}</span>
                     )}
@@ -599,12 +602,20 @@ export default function DistributionPage() {
             </form>
           )}
 
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <h3 style={{ margin: 0 }}>Distribution Batches ({sortedBatches.length})</h3>
+            <select value={sortOrder} onChange={(e) => setSortOrder(e.target.value as "desc" | "asc")}>
+              <option value="desc">Newest First ↓</option>
+              <option value="asc">Oldest First ↑</option>
+            </select>
+          </div>
+
           <table>
             <thead>
-              <tr><th>Batch #</th><th>Target</th><th>Item, Size & Qty</th><th>Model</th><th>Status</th><th>Actions</th></tr>
+              <tr><th>Batch # & Date</th><th>Target</th><th>Item & Specs</th><th>Model</th><th>Status</th><th>Actions</th></tr>
             </thead>
             <tbody>
-              {batches.map((b) => (
+              {sortedBatches.map((b) => (
                 <tr key={b.id}>
                   <td>
                     <code className="mono-id">{b.batchNumber}</code>
@@ -625,12 +636,12 @@ export default function DistributionPage() {
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                       {canApproveM21 && b.status === "SUBMITTED" && (
                         <button onClick={() => approveBatch(b.id)} style={{ background: "#1A73E8", color: "#fff", border: "none" }}>
-                          <Check size={13} /> Approve (Model 21)
+                          <Check size={13} /> Approve
                         </button>
                       )}
                       {canIssueM22 && b.status === "MODEL_21_APPROVED" && (
                         <button onClick={() => issueBatch(b.id)} style={{ background: "#1E8449", color: "#fff", border: "none" }}>
-                          Issue (Model 22)
+                          Issue M22
                         </button>
                       )}
                       <button onClick={() => setInspectBatch(b)}>Inspect</button>
@@ -643,13 +654,13 @@ export default function DistributionPage() {
         </div>
       )}
 
-      {/* ==================== TAB 2: OWN VS ROLLED-UP COUNTS ==================== */}
+      {/* ==================== TAB 2: OWN STAFF & STUDENT COUNTS (College & Dept Can Enter Own!) ==================== */}
       {subTab === "headcounts" && (
         <div style={{ display: "grid", gap: 18 }}>
           {hierarchy.university && (
             <section style={{ background: "#F9FAFB", border: "1px solid #D1D5DB", borderTop: "4px solid #0D1B2A", borderRadius: 12, padding: 18 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
-                <h3 style={{ margin: 0 }}>Ethiopian Defence University — Staff & Student Roll-Up</h3>
+                <h3 style={{ margin: 0 }}>Ethiopian Defence University — Live Staff & Student Roll-Up</h3>
                 {canEditUniversityOwn && (
                   <button
                     onClick={() =>
@@ -664,16 +675,37 @@ export default function DistributionPage() {
                     }
                     style={{ background: "#1A73E8", color: "#fff", border: "none" }}
                   >
-                    Edit Central University Own Staff
+                    Edit Central Staff
                   </button>
                 )}
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
                 <RollupCard title="Central University (Own)" accent="#0D1B2A" counts={hierarchy.university.own} />
-                <RollupCard title="From Colleges (Own Office)" accent="#1A73E8" counts={hierarchy.university.fromCollegesOwn} />
-                <RollupCard title="From All Departments" accent="#1ABC9C" counts={hierarchy.university.fromDepartments} />
+                <RollupCard title="From Colleges (Own)" accent="#1A73E8" counts={hierarchy.university.fromCollegesOwn} />
+                <RollupCard title="From Departments" accent="#1ABC9C" counts={hierarchy.university.fromDepartments} />
                 <RollupCard title="GRAND TOTAL" accent="#1E8449" counts={hierarchy.university.grandTotal} highlight />
               </div>
+            </section>
+          )}
+
+          {/* Fallback button if College Approver has no seeded extension row yet */}
+          {user?.role === "COLLEGE_APPROVER" && hierarchy.colleges.length === 0 && user.college && (
+            <section style={{ background: "#FFFBEB", border: "1px solid #FCD34D", borderRadius: 12, padding: 18 }}>
+              <p style={{ margin: "0 0 10px" }}>No headcount record found for <strong>{user.college.name}</strong> yet.</p>
+              <button
+                onClick={() =>
+                  setHeadcountTarget({
+                    collegeId: user.college!.id,
+                    unitLevel: "COLLEGE",
+                    code: user.college!.code,
+                    name: user.college!.name,
+                    facilityProfile: "CENTRAL_ADMIN",
+                  })
+                }
+                style={{ background: "#1A73E8", color: "#fff", border: "none" }}
+              >
+                + Enter My College Staff & Student Counts
+              </button>
             </section>
           )}
 
@@ -696,7 +728,7 @@ export default function DistributionPage() {
                     }
                     style={{ background: "#1A73E8", color: "#fff", border: "none" }}
                   >
-                    Edit Own College Staff
+                    Enter / Edit Own College Counts
                   </button>
                 )}
               </div>
@@ -728,6 +760,28 @@ export default function DistributionPage() {
             </section>
           ))}
 
+          {/* Fallback button if Dept Head has no seeded extension row yet */}
+          {user?.role === "DEPT_HEAD" && !hierarchy.myDepartment && user.department && (
+            <section style={{ background: "#FFFBEB", border: "1px solid #FCD34D", borderRadius: 12, padding: 18 }}>
+              <p style={{ margin: "0 0 10px" }}>No headcount record found for <strong>{user.department.name}</strong> yet.</p>
+              <button
+                onClick={() =>
+                  setHeadcountTarget({
+                    collegeId: user.college?.id ?? null,
+                    departmentId: user.department!.id,
+                    unitLevel: "DEPARTMENT",
+                    code: user.department!.code,
+                    name: user.department!.name,
+                    facilityProfile: "CLASSROOM_ADMIN",
+                  })
+                }
+                style={{ background: "#1E8449", color: "#fff", border: "none" }}
+              >
+                + Enter My Dept Staff & Student Counts
+              </button>
+            </section>
+          )}
+
           {hierarchy.myDepartment && (
             <section style={{ background: "#fff", border: "1px solid #E5E7EB", borderTop: "4px solid #1E8449", borderRadius: 12, padding: 18 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
@@ -748,7 +802,7 @@ export default function DistributionPage() {
                     }
                     style={{ background: "#1E8449", color: "#fff", border: "none" }}
                   >
-                    Edit My Dept Staff & Students
+                    Enter / Edit My Dept Counts
                   </button>
                 )}
               </div>

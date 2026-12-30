@@ -171,11 +171,13 @@ const canSeeDistribution = ["ADMIN", "UNIVERSITY_APPROVER", "COLLEGE_APPROVER", 
   ? [
     ]
   : []),
+  
     ...(canSeeCatalogue ? [{ id: "catalogue" as Tab, label: "Catalogue", icon: <Package size={17} /> }] : []),
     ...(canSeeAssets ? [{ id: "assets" as Tab, label: "Assets & Barcodes", icon: <Cpu size={17} /> }] : []),
     ...(canSeeMaintenance ? [{ id: "maintenance" as Tab, label: "Service & Garage", icon: <Wrench size={17} /> }] : []),
     ...(canSeeRequests ? [{ id: "requests" as Tab, label: "Requests", icon: <ClipboardList size={17} />, badge: reqAlertCount }] : []),
     ...(canSeeDistribution ? [{ id: "distribution" as Tab, label: "Distribution & EFY", icon: <Layers size={17} /> }] : []),
+    
     ...(canSeeProcurement
       ? [{
           id: "procurement" as Tab,

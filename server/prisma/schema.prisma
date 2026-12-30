@@ -723,6 +723,9 @@ model RequisitionBatch {
 
   @@index([fiscalYearEFY, reqLevel])
   @@index([status])
+  targetGroupLabel String?
+  sizeBreakdown    String?
+  colorSpec        String?
 }
 
 model DistributionAllocation {
