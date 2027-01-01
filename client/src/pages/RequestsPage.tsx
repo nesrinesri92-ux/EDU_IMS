@@ -18,8 +18,6 @@ interface RequestLineItem {
   quantityIssued: number;
   quantityProcured: number;
   estimatedUnitCost: number;
-  requestedSize?: string | null;
-  requestedColor?: string | null;
   item: {
     id: string;
     sku: string;
@@ -59,16 +57,10 @@ interface RequestRecord {
   approvalSteps: ApprovalStepEntry[];
 }
 
-interface DraftLine {
-  itemId: string;
-  quantityRequested: number;
-  requestedSize?: string;
-  requestedColor?: string;
-}
-
 function formatUnit(r: RequestRecord): string {
-  if (!r.college) return "Central University";
-  return `${r.college.code} / ${r.department?.name ?? "College Office"}`;
+  if (r.college && r.department) return `${r.college.code} / ${r.department.name}`;
+  if (r.college) return `${r.college.code} (College Office)`;
+  return "Central University";
 }
 
 export default function RequestsPage({ externalSearch = "" }: { externalSearch?: string }) {
@@ -89,7 +81,7 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
   const [updatedRowId, setUpdatedRowId] = useState<string | null>(null);
   const [shortageModalReq, setShortageModalReq] = useState<RequestRecord | null>(null);
 
-  // Create / Edit Request Popup
+  // Create / Edit Request Popup Modal
   const [showRequestModal, setShowRequestModal] = useState(false);
   const [editingRequestId, setEditingRequestId] = useState<string | null>(null);
   const [itemSearch, setItemSearch] = useState("");
@@ -98,23 +90,17 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
   const [remindWhenAvailable, setRemindWhenAvailable] = useState(true);
   const [priority, setPriority] = useState<"LOW" | "NORMAL" | "URGENT">("NORMAL");
   const [neededByDate, setNeededByDate] = useState("");
-  const [draftLines, setDraftLines] = useState<DraftLine[]>([]);
+  const [draftLines, setDraftLines] = useState<Array<{ itemId: string; quantityRequested: number }>>([]);
   const [pickItemId, setPickItemId] = useState("");
   const [pickQty, setPickQty] = useState("1");
-  const [pickSize, setPickSize] = useState("");
-  const [pickColor, setPickColor] = useState("");
 
-  // Propose New Unlisted Item Popup
-  const [showProposeModal, setShowProposeModal] = useState(false);
-  const [propName, setPropName] = useState("");
-  const [propCat, setPropCat] = useState("Uniforms, Gowns & Apparel");
-  const [propUnit, setPropUnit] = useState("piece");
-  const [propCost, setPropCost] = useState("0");
-  const [propIsApparel, setPropIsApparel] = useState(true);
-  const [propSizes, setPropSizes] = useState("S, M, L, XL, XXL");
-  const [propColor, setPropColor] = useState("");
-  const [propMaterial, setPropMaterial] = useState("");
+  // Apparel / Uniform / Shoe / Gown Specification Fields
+  const [specSize, setSpecSize] = useState("");
+  const [specShoeSize, setSpecShoeSize] = useState("");
+  const [specColor, setSpecColor] = useState("");
+  const [specMaterial, setSpecMaterial] = useState("");
 
+  // Department, College, and University can ALL submit requests like a user
   const canCreate = ["STAFF", "DEPT_HEAD", "COLLEGE_APPROVER", "UNIVERSITY_APPROVER", "ADMIN"].includes(user?.role ?? "");
   const isStore = user?.role === "STORE_KEEPER";
 
@@ -159,13 +145,6 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
     loadAll();
   }, []);
 
-  const selectedPickItem = items.find((i) => i.id === pickItemId);
-
-  useEffect(() => {
-    setPickSize("");
-    setPickColor(selectedPickItem?.color ?? "");
-  }, [pickItemId]);
-
   const filteredItems = items.filter((i) => {
     const q = itemSearch.trim().toLowerCase();
     if (!q) return true;
@@ -177,6 +156,14 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
       setPickItemId(filteredItems[0].id);
     }
   }, [itemSearch]);
+
+  const pickedItem = items.find((i) => i.id === pickItemId);
+  const showApparelSpecs = pickedItem
+    ? /uniform|gown|coat|shoe|boot|scrub|coverall|helmet/i.test(pickedItem.name)
+    : draftLines.some((dl) => {
+        const it = items.find((i) => i.id === dl.itemId);
+        return it ? /uniform|gown|coat|shoe|boot|scrub|coverall|helmet/i.test(it.name) : false;
+      });
 
   const needsMyAction = (r: RequestRecord): boolean => {
     if (!user) return false;
@@ -196,63 +183,10 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
     const qty = Number(pickQty);
     if (qty < 1) return;
     setDraftLines((prev) => {
-      const idx = prev.findIndex((l) => l.itemId === pickItemId);
-      if (idx >= 0) {
-        return prev.map((l, i) =>
-          i === idx
-            ? {
-                ...l,
-                quantityRequested: l.quantityRequested + qty,
-                requestedSize: pickSize || l.requestedSize,
-                requestedColor: pickColor || l.requestedColor,
-              }
-            : l
-        );
-      }
-      return [
-        ...prev,
-        {
-          itemId: pickItemId,
-          quantityRequested: qty,
-          requestedSize: pickSize || undefined,
-          requestedColor: pickColor || undefined,
-        },
-      ];
+      const exists = prev.find((l) => l.itemId === pickItemId);
+      if (exists) return prev.map((l) => (l.itemId === pickItemId ? { ...l, quantityRequested: l.quantityRequested + qty } : l));
+      return [...prev, { itemId: pickItemId, quantityRequested: qty }];
     });
-    setPickQty("1");
-  };
-
-  const liveDraftTotal = draftLines.reduce((sum, dl) => {
-    const it = items.find((i) => i.id === dl.itemId);
-    return sum + (it?.estimatedUnitCost ?? 0) * dl.quantityRequested;
-  }, 0);
-
-  const handleProposeItem = async (e: FormEvent) => {
-    e.preventDefault();
-    try {
-      const res = await apiFetch<{ item: ItemRecord }>("/api/requests/propose-item", {
-        method: "POST",
-        body: JSON.stringify({
-          name: propName,
-          categoryName: propCat,
-          unit: propUnit,
-          estimatedUnitCost: Number(propCost),
-          isApparel: propIsApparel,
-          sizeOptions: propIsApparel ? propSizes : undefined,
-          color: propColor || undefined,
-          brandOrMaterial: propMaterial || undefined,
-        }),
-      });
-      await loadAll();
-      setPickItemId(res.item.id);
-      setShowProposeModal(false);
-      setPropName("");
-      setPropColor("");
-      setPropMaterial("");
-      toast.success(`Added "${res.item.name}" and selected it in your request!`);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to propose item");
-    }
   };
 
   const openNewRequestPopup = () => {
@@ -261,6 +195,10 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
     setNecessityJustification("");
     setPriority("NORMAL");
     setNeededByDate("");
+    setSpecSize("");
+    setSpecShoeSize("");
+    setSpecColor("");
+    setSpecMaterial("");
     setDraftLines([]);
     setShowRequestModal(true);
   };
@@ -268,9 +206,18 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
   const submitRequestForm = async (e: FormEvent) => {
     e.preventDefault();
     try {
+      const specParts = [
+        specSize ? `Size: ${specSize}` : "",
+        specShoeSize ? `Shoe: EU ${specShoeSize}` : "",
+        specColor ? `Color: ${specColor}` : "",
+        specMaterial ? `Material: ${specMaterial}` : "",
+      ].filter(Boolean);
+
+      const finalPurpose = specParts.length > 0 ? `${purpose} [${specParts.join(" | ")}]` : purpose;
+
       const payload = {
         source: "REQUEST_FORM",
-        purpose,
+        purpose: finalPurpose,
         necessityJustification,
         remindWhenAvailable,
         priority,
@@ -288,6 +235,10 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
       setEditingRequestId(null);
       setPurpose("");
       setNecessityJustification("");
+      setSpecSize("");
+      setSpecShoeSize("");
+      setSpecColor("");
+      setSpecMaterial("");
       setDraftLines([]);
       await loadAll();
     } catch (error) {
@@ -300,8 +251,9 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
     if (action === "REJECT" || action === "RETURN") {
       const res = await modal.prompt({
         title: action === "REJECT" ? "Reject Request" : "Return Request for Changes",
+        message: action === "REJECT" ? "Provide a clear rejection reason." : "Explain what changes are needed.",
         tone: action === "REJECT" ? "danger" : "warning",
-        confirmLabel: action === "REJECT" ? "Reject Request" : "Return",
+        confirmLabel: action === "REJECT" ? "Reject Request" : "Return to Requester",
         fields: [{ name: "comment", label: "Details", type: "textarea", required: true, minLength: 3 }],
       });
       if (!res) return;
@@ -335,6 +287,28 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
     }
   };
 
+  const handlePaymentDriver = async (reqId: string) => {
+    const res = await modal.prompt({
+      title: "Payment & Driver Dispatch",
+      tone: "success",
+      confirmLabel: "Dispatch to Requester",
+      fields: [
+        { name: "paymentReference", label: "Payment Ref", defaultValue: "PAY-INTERNAL-001", required: true },
+        { name: "driverName", label: "Driver Name", defaultValue: "Central Store Courier", required: true },
+        { name: "driverPlate", label: "Vehicle Plate", defaultValue: "UNI-VAN-01", required: true },
+      ],
+    });
+    if (!res) return;
+    try {
+      await apiFetch(`/api/requests/${reqId}/payment-driver`, { method: "POST", body: JSON.stringify(res) });
+      toast.success("Dispatched to requester.");
+      flashRow(reqId);
+      await loadAll();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Dispatch failed");
+    }
+  };
+
   const askAdminPurchase = async (reqId: string) => {
     try {
       await apiFetch(`/api/requests/${reqId}/ask-admin-purchase`, { method: "POST", body: JSON.stringify({}) });
@@ -342,7 +316,7 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
       flashRow(reqId);
       await loadAll();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed");
+      toast.error(error instanceof Error ? error.message : "Failed to ask Admin approval");
     }
   };
 
@@ -440,26 +414,32 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
         {isStore && ["APPROVED_FOR_STORE", "PARTIALLY_ISSUED", "READY_FOR_ISSUE"].includes(r.status) && (
           <button
             onClick={() => {
-              if (hasShortage) setShortageModalReq(r);
-              else if (needsSerialPick) {
+              if (hasShortage) {
+                setShortageModalReq(r);
+              } else if (needsSerialPick) {
                 const preselected: Record<string, string[]> = {};
                 for (const l of r.lines) {
                   if (l.item.type === "ASSET") {
                     const rem = l.quantityRequested - l.quantityIssued;
-                    preselected[l.id] = availableAssets
-                      .filter((a) => a.itemId === l.itemId)
-                      .slice(0, rem)
-                      .map((a) => a.id);
+                    preselected[l.id] = availableAssets.filter((a) => a.itemId === l.itemId).slice(0, rem).map((a) => a.id);
                   }
                 }
                 setSelectedAssetsByLine(preselected);
                 setSelectedReq(r);
-              } else handleStoreFulfill(r.id);
+              } else {
+                handleStoreFulfill(r.id);
+              }
             }}
             style={{ whiteSpace: "nowrap", background: hasShortage ? "#E67E22" : "#1E8449", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 5 }}
           >
             <PackageCheck size={14} />
-            {hasShortage ? "Insufficient Stock" : needsSerialPick ? "Pick Serials & Issue" : "✓ In Store — Issue Now"}
+            {hasShortage ? "Insufficient Stock — Move" : needsSerialPick ? "Pick Serials & Issue" : "✓ In Store — Issue Now"}
+          </button>
+        )}
+
+        {isStore && r.status === "PAYMENT_AND_DRIVER" && (
+          <button onClick={() => handlePaymentDriver(r.id)} style={{ whiteSpace: "nowrap", background: "#1ABC9C", color: "#fff", border: "none" }}>
+            Dispatch Driver
           </button>
         )}
 
@@ -488,14 +468,7 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
               setNecessityJustification(r.necessityJustification ?? r.purpose);
               setPriority(r.priority);
               setNeededByDate(r.neededByDate ? r.neededByDate.slice(0, 10) : "");
-              setDraftLines(
-                r.lines.map((l) => ({
-                  itemId: l.itemId,
-                  quantityRequested: l.quantityRequested,
-                  requestedSize: l.requestedSize ?? undefined,
-                  requestedColor: l.requestedColor ?? undefined,
-                }))
-              );
+              setDraftLines(r.lines.map((l) => ({ itemId: l.itemId, quantityRequested: l.quantityRequested })));
               setShowRequestModal(true);
             }}
             style={{ whiteSpace: "nowrap", background: "#1A73E8", color: "#fff", border: "none" }}
@@ -516,7 +489,7 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
           )}
 
         <button onClick={() => setSelectedReq(r)} style={{ whiteSpace: "nowrap" }}>
-          Inspect
+          Inspect & Timeline
         </button>
       </div>
     );
@@ -543,20 +516,25 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
     });
 
   const actionCount = requests.filter(needsMyAction).length;
-  const sizeChips = selectedPickItem?.sizeOptions
-    ? selectedPickItem.sizeOptions.split(",").map((s) => s.trim()).filter(Boolean)
-    : [];
+  const adminPendingCount = requests.filter((r) => r.status === "PENDING_ADMIN_PURCHASE").length;
 
   return (
     <div>
+      {user?.role === "ADMIN" && adminPendingCount > 0 && (
+        <div style={{ background: "#FEF9C3", border: "1px solid #F1C40F", borderLeft: "5px solid #E67E22", padding: "11px 14px", borderRadius: 10, marginBottom: 16, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <strong style={{ color: "#713F12" }}>New Purchase Request: {adminPendingCount} request(s) awaiting Admin approval.</strong>
+          <button onClick={() => setOnlyMyAction(true)} style={{ fontSize: 12 }}>Filter Pending</button>
+        </div>
+      )}
+
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 16 }}>
         <div>
           <h2 style={{ margin: 0 }}>Requests & Multi-Level Approvals</h2>
           <div style={{ fontSize: 13, color: "#6B7280", marginTop: 4 }}>
-            Auto-skip limit: <strong className="tabular-num">{smallMaxCost.toLocaleString()} ETB</strong>
+            Small-request skip limit: <strong className="tabular-num">{smallMaxCost.toLocaleString()} ETB</strong>
             {user?.role === "ADMIN" && (
               <button onClick={updateSkipThreshold} style={{ marginLeft: 10, fontSize: 12, padding: "2px 8px" }}>
-                Edit
+                Edit Limit
               </button>
             )}
           </div>
@@ -565,16 +543,20 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <div style={{ display: "flex", alignItems: "center", border: "1px solid #D1D5DB", borderRadius: 8, padding: "2px 8px", background: "#fff" }}>
             <Search size={14} color="#6B7280" />
-            <input placeholder="Filter requests..." value={searchFilter} onChange={(e) => setSearchFilter(e.target.value)} style={{ border: "none", boxShadow: "none", width: 145 }} />
+            <input placeholder="Filter requests..." value={searchFilter} onChange={(e) => setSearchFilter(e.target.value)} style={{ border: "none", boxShadow: "none", width: 150 }} />
           </div>
-          <select value={sortOrder} onChange={(e) => setSortOrder(e.target.value as "desc" | "asc")}>
-            <option value="desc">Newest First ↓</option>
-            <option value="asc">Oldest First ↑</option>
+          {searchFilter && <button onClick={() => setSearchFilter("")} style={{ fontSize: 12 }}>Clear</button>}
+
+          <select value={sortOrder} onChange={(e) => setSortOrder(e.target.value as "desc" | "asc")} title="Sort by Date & Time">
+            <option value="desc">Newest First (Date & Time ↓)</option>
+            <option value="asc">Oldest First (Date & Time ↑)</option>
           </select>
+
           <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, cursor: "pointer", background: "#EFF6FF", padding: "6px 10px", borderRadius: 8 }}>
             <input type="checkbox" checked={onlyMyAction} onChange={(e) => setOnlyMyAction(e.target.checked)} />
             My Queue ({actionCount})
           </label>
+
           {canCreate && (
             <button onClick={openNewRequestPopup} style={{ background: "#1A73E8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 6 }}>
               <Plus size={16} /> New Request
@@ -589,8 +571,8 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
           <tr>
             <th>Request # & Date</th>
             <th>Priority</th>
-            <th>Unit / Requester</th>
-            <th>Items (Size / Color) & Purpose</th>
+            <th>Requester / Unit</th>
+            <th>Requested Items & Purpose</th>
             <th>Est. Cost</th>
             <th>Status</th>
             <th>Actions</th>
@@ -611,16 +593,9 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
                 <div style={{ fontSize: 12, color: "#6B7280" }}>{formatUnit(r)}</div>
               </td>
               <td>
-                {r.lines.map((l) => (
-                  <div key={l.id} style={{ fontWeight: 600, fontSize: 13 }}>
-                    {l.item.name} × {l.quantityRequested} {l.item.unit}
-                    {(l.requestedSize || l.requestedColor) && (
-                      <span style={{ fontSize: 11, color: "#1E40AF", marginLeft: 6, background: "#DBEAFE", padding: "1px 6px", borderRadius: 4 }}>
-                        {[l.requestedSize && `Size: ${l.requestedSize}`, l.requestedColor].filter(Boolean).join(" • ")}
-                      </span>
-                    )}
-                  </div>
-                ))}
+                <div style={{ fontWeight: 600 }}>
+                  {r.lines.map((l) => `${l.item.name} × ${l.quantityRequested} ${l.item.unit}`).join(", ")}
+                </div>
                 <div style={{ fontSize: 12, color: "#4F5B67", marginTop: 2 }}>{r.purpose}</div>
               </td>
               <td className="tabular-num" style={{ whiteSpace: "nowrap" }}>{r.totalEstimatedCost.toLocaleString()} ETB</td>
@@ -631,98 +606,58 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
         </tbody>
       </table>
 
-      {/* New / Edit Request Popup Modal */}
+      {/* Create / Edit Request Popup Modal with Apparel/Shoe/Gown Size Specs */}
       {showRequestModal && (
         <AppModal
-          title={editingRequestId ? "Edit & Resubmit Request" : "Submit New Material / Uniform Request"}
-          subtitle="Includes dynamic Size, Color & Material specs for uniforms, gowns & shoes"
+          title={editingRequestId ? "Edit & Resubmit Request" : "Submit New Material Request"}
+          subtitle="Request uniforms, shoes, gowns, lab equipment, IT & office supplies"
           accent="#1A73E8"
           onClose={() => setShowRequestModal(false)}
         >
           <form onSubmit={submitRequestForm} style={{ display: "grid", gap: 12 }}>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-              <input placeholder="Search item..." value={itemSearch} onChange={(e) => setItemSearch(e.target.value)} style={{ width: 140 }} />
-              <select value={pickItemId} onChange={(e) => setPickItemId(e.target.value)} style={{ minWidth: 210, flex: 1 }}>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <input placeholder="Search item..." value={itemSearch} onChange={(e) => setItemSearch(e.target.value)} style={{ width: 145 }} />
+              <select value={pickItemId} onChange={(e) => setPickItemId(e.target.value)} style={{ minWidth: 220, flex: 1 }}>
+                {filteredItems.length === 0 && <option value="">-- No matching item --</option>}
                 {filteredItems.map((i) => (
                   <option key={i.id} value={i.id}>
-                    {i.name} — Stock: {i.currentStock} ({i.estimatedUnitCost} ETB)
+                    [{i.type}] {i.name} — Stock: {i.currentStock} ({i.estimatedUnitCost} ETB)
                   </option>
                 ))}
               </select>
-              <button type="button" onClick={() => setShowProposeModal(true)} style={{ fontSize: 12 }}>
-                + New Unlisted Item
-              </button>
+              <input type="number" min={1} value={pickQty} onChange={(e) => setPickQty(e.target.value)} style={{ width: 75 }} />
+              <button type="button" onClick={addDraftLine}>+ Add</button>
             </div>
 
-            {/* Dynamic Apparel / Size / Spec Card */}
-            {selectedPickItem && (
-              <div style={{ background: "#F9FAFB", border: "1px solid #E5E7EB", borderLeft: "4px solid #1A73E8", borderRadius: 10, padding: 12, display: "grid", gap: 8 }}>
-                <div style={{ fontSize: 12, color: "#374151" }}>
-                  <strong>{selectedPickItem.name}</strong> • {selectedPickItem.brandOrMaterial || "Standard Spec"}
-                  {selectedPickItem.specifications && <div style={{ color: "#6B7280", marginTop: 2 }}>{selectedPickItem.specifications}</div>}
-                </div>
-
-                {sizeChips.length > 0 && (
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 5, alignItems: "center" }}>
-                    <span style={{ fontSize: 12, fontWeight: 600 }}>Size:</span>
-                    {sizeChips.map((sz) => (
-                      <button
-                        key={sz}
-                        type="button"
-                        onClick={() => setPickSize(sz)}
-                        style={{
-                          fontSize: 12,
-                          padding: "3px 9px",
-                          background: pickSize === sz ? "#1A73E8" : "#fff",
-                          color: pickSize === sz ? "#fff" : "#1F2937",
-                          borderColor: pickSize === sz ? "#1A73E8" : "#D1D5DB",
-                        }}
-                      >
-                        {sz}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                  <input type="number" min={1} value={pickQty} onChange={(e) => setPickQty(e.target.value)} style={{ width: 80 }} placeholder="Qty" />
-                  {(selectedPickItem.isApparel || selectedPickItem.sizeOptions) && (
-                    <input placeholder="Size (e.g. L or M:2, L:3)" value={pickSize} onChange={(e) => setPickSize(e.target.value)} style={{ width: 150 }} />
-                  )}
-                  {(selectedPickItem.isApparel || selectedPickItem.color) && (
-                    <input placeholder="Color (e.g. Navy Blue)" value={pickColor} onChange={(e) => setPickColor(e.target.value)} style={{ width: 140 }} />
-                  )}
-                  <button type="button" onClick={addDraftLine} style={{ background: "#1E8449", color: "#fff", border: "none" }}>
-                    + Add Line
-                  </button>
-                </div>
+            {showApparelSpecs && (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 8, background: "#EFF6FF", padding: 10, borderRadius: 8, border: "1px solid #BFDBFE" }}>
+                <select value={specSize} onChange={(e) => setSpecSize(e.target.value)}>
+                  <option value="">Clothing Size</option>
+                  {["XS", "S", "M", "L", "XL", "XXL", "3XL"].map((sz) => <option key={sz} value={sz}>{sz}</option>)}
+                </select>
+                <select value={specShoeSize} onChange={(e) => setSpecShoeSize(e.target.value)}>
+                  <option value="">Shoe Size</option>
+                  {["36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46"].map((sz) => <option key={sz} value={sz}>EU {sz}</option>)}
+                </select>
+                <input placeholder="Color (e.g. Navy)" value={specColor} onChange={(e) => setSpecColor(e.target.value)} />
+                <input placeholder="Material (e.g. Cotton)" value={specMaterial} onChange={(e) => setSpecMaterial(e.target.value)} />
               </div>
             )}
 
             {draftLines.length > 0 && (
-              <div style={{ background: "#EFF6FF", borderRadius: 8, padding: 10 }}>
-                <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>
-                  {draftLines.map((dl) => {
-                    const it = items.find((i) => i.id === dl.itemId);
-                    return (
-                      <li key={dl.itemId} style={{ marginBottom: 4 }}>
-                        <strong>{it?.name}</strong> × {dl.quantityRequested} {it?.unit}{" "}
-                        {(dl.requestedSize || dl.requestedColor) && (
-                          <span style={{ color: "#1E40AF" }}>
-                            [{[dl.requestedSize && `Size: ${dl.requestedSize}`, dl.requestedColor].filter(Boolean).join(" • ")}]
-                          </span>
-                        )}{" "}
-                        <button type="button" onClick={() => setDraftLines((prev) => prev.filter((x) => x.itemId !== dl.itemId))} style={{ marginLeft: 8, fontSize: 11, padding: "1px 6px" }}>
-                          Remove
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-                <div style={{ textAlign: "right", fontSize: 13, fontWeight: 700, marginTop: 6 }} className="tabular-num">
-                  Estimated Total: {liveDraftTotal.toLocaleString()} ETB
-                </div>
-              </div>
+              <ul style={{ margin: 0, paddingLeft: 20, fontSize: 13 }}>
+                {draftLines.map((dl) => {
+                  const it = items.find((i) => i.id === dl.itemId);
+                  return (
+                    <li key={dl.itemId}>
+                      <strong>{it?.name}</strong> × {dl.quantityRequested} {it?.unit}{" "}
+                      <button type="button" onClick={() => setDraftLines((prev) => prev.filter((x) => x.itemId !== dl.itemId))} style={{ marginLeft: 8, fontSize: 11, padding: "2px 8px" }}>
+                        Remove
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
             )}
 
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
@@ -735,12 +670,12 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
                 </select>
               </label>
               <label style={{ display: "grid", gap: 4, fontSize: 12, fontWeight: 600 }}>
-                Needed By Date
+                Needed By Date (optional)
                 <input type="date" value={neededByDate} onChange={(e) => setNeededByDate(e.target.value)} />
               </label>
             </div>
 
-            <textarea rows={2} placeholder="Purpose (min 5 chars)" value={purpose} onChange={(e) => setPurpose(e.target.value)} required minLength={5} />
+            <textarea rows={2} placeholder="Purpose (min 5 chars — include custom item details if needed)" value={purpose} onChange={(e) => setPurpose(e.target.value)} required minLength={5} />
             <textarea rows={2} placeholder="Necessity Justification (min 5 chars)" value={necessityJustification} onChange={(e) => setNecessityJustification(e.target.value)} required minLength={5} />
 
             <label style={{ fontSize: 13, display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
@@ -753,39 +688,6 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
               <button type="submit" disabled={draftLines.length === 0} style={{ background: "#1A73E8", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 6 }}>
                 <Send size={15} /> {editingRequestId ? "Resubmit" : "Submit Request"}
               </button>
-            </div>
-          </form>
-        </AppModal>
-      )}
-
-      {/* Propose New Unlisted Item Popup */}
-      {showProposeModal && (
-        <AppModal
-          title="Propose New Unlisted Item"
-          subtitle="Request a uniform, gown, shoe, or instrument not yet in the catalogue"
-          wide={false}
-          accent="#1E8449"
-          onClose={() => setShowProposeModal(false)}
-        >
-          <form onSubmit={handleProposeItem} style={{ display: "grid", gap: 10 }}>
-            <input placeholder="Item Name (e.g. Lab Safety Goggles)" value={propName} onChange={(e) => setPropName(e.target.value)} required autoFocus />
-            <input placeholder="Category" value={propCat} onChange={(e) => setPropCat(e.target.value)} required />
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-              <input placeholder="Unit (piece/pair/set)" value={propUnit} onChange={(e) => setPropUnit(e.target.value)} required />
-              <input type="number" min={0} placeholder="Est. Unit Cost (ETB)" value={propCost} onChange={(e) => setPropCost(e.target.value)} />
-            </div>
-            <label style={{ fontSize: 13, display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <input type="checkbox" checked={propIsApparel} onChange={(e) => setPropIsApparel(e.target.checked)} />
-              Is Apparel / Footwear / Uniform (requires size)
-            </label>
-            {propIsApparel && (
-              <input placeholder="Size Options (e.g. S, M, L, XL or 38-45)" value={propSizes} onChange={(e) => setPropSizes(e.target.value)} />
-            )}
-            <input placeholder="Color (optional)" value={propColor} onChange={(e) => setPropColor(e.target.value)} />
-            <input placeholder="Brand / Material (optional)" value={propMaterial} onChange={(e) => setPropMaterial(e.target.value)} />
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button type="button" onClick={() => setShowProposeModal(false)}>Cancel</button>
-              <button type="submit" style={{ background: "#1E8449", color: "#fff", border: "none" }}>Add & Select Item</button>
             </div>
           </form>
         </AppModal>
@@ -816,18 +718,17 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
               <strong>Necessity:</strong> {selectedReq.necessityJustification}
             </p>
           )}
+          {selectedReq.rejectionReason && (
+            <p style={{ color: "#991b1b", background: "#fee2e2", padding: 8, borderRadius: 6 }}>
+              Rejection Reason: {selectedReq.rejectionReason}
+            </p>
+          )}
 
           <table style={{ marginBottom: 14 }}>
             <thead>
               <tr>
-                <th>Item</th>
-                <th>Size / Color</th>
-                <th>Requested</th>
-                <th>Issued</th>
-                <th>Store Stock</th>
-                {isStore && ["APPROVED_FOR_STORE", "PARTIALLY_ISSUED", "READY_FOR_ISSUE"].includes(selectedReq.status) && (
-                  <th>Assign Serials</th>
-                )}
+                <th>Item</th><th>Requested</th><th>Issued</th><th>Store Stock</th>
+                {isStore && ["APPROVED_FOR_STORE", "PARTIALLY_ISSUED", "READY_FOR_ISSUE"].includes(selectedReq.status) && <th>Assign Serials</th>}
               </tr>
             </thead>
             <tbody>
@@ -837,7 +738,6 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
                 return (
                   <tr key={l.id}>
                     <td>{l.item.name}</td>
-                    <td>{[l.requestedSize, l.requestedColor].filter(Boolean).join(" • ") || "-"}</td>
                     <td>{l.quantityRequested} {l.item.unit}</td>
                     <td>{l.quantityIssued} {l.item.unit}</td>
                     <td>{l.item.currentStock} {l.item.unit}</td>
@@ -892,6 +792,7 @@ export default function RequestsPage({ externalSearch = "" }: { externalSearch?:
       {shortageModalReq && (
         <AppModal
           title={`Insufficient Stock — ${shortageModalReq.requestNumber}`}
+          subtitle="Central Store does not have enough stock to fulfill all requested items."
           wide={false}
           accent="#E67E22"
           onClose={() => setShortageModalReq(null)}

@@ -6,6 +6,7 @@ import { useModal } from "../context/ModalContext";
 import ShimmerLoader from "../components/ShimmerLoader";
 import type { CollegeWithDepts } from "../types";
 import HeadcountModal, { type HeadcountTarget } from "../components/HeadcountModal";
+
 export default function AdminOrgPage({ onBrandingChanged }: { onBrandingChanged?: () => void }) {
   const toast = useToast();
   const modal = useModal();
@@ -133,7 +134,7 @@ const [onboardTarget, setOnboardTarget] = useState<HeadcountTarget | null>(null)
           </button>
         </div>
       </form>
- 
+  
       <div style={{ display: "grid", gap: 16 }}>
         {colleges.map((c) => (
           <div key={c.id} className="hover-card" style={{ border: "1px solid #E5E7EB", borderRadius: 10, padding: 16, background: "#fff" }}>

@@ -7,6 +7,7 @@ import { useModal } from "../context/ModalContext";
 import StatusBadge from "../components/StatusBadge";
 import AppModal from "../components/AppModal";
 import ShimmerLoader from "../components/ShimmerLoader";
+import VariantMatrixModal from "../components/VariantMatrixModal";
 import type { AssetCondition, CategoryRecord, ItemRecord, ItemType } from "../types";
 
 export default function CataloguePage() {
@@ -24,6 +25,7 @@ export default function CataloguePage() {
   const [lowStockOnly, setLowStockOnly] = useState(false);
 
   const [selectedAssetItem, setSelectedAssetItem] = useState<ItemRecord | null>(null);
+  const [variantItem, setVariantItem] = useState<ItemRecord | null>(null);
   const [editingItem, setEditingItem] = useState<ItemRecord | null>(null);
   const [editName, setEditName] = useState("");
   const [editLocation, setEditLocation] = useState("");
@@ -210,7 +212,7 @@ export default function CataloguePage() {
   return (
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-        <h2 style={{ margin: 0 }}>Item Catalogue & Serialized Assets</h2>
+        <h2 style={{ margin: 0 }}>Item Catalogue, Variants & Serialized Assets</h2>
         {canManage && <button onClick={createCategory}>+ New Category</button>}
       </div>
 
@@ -314,8 +316,14 @@ export default function CataloguePage() {
                 <span style={{ fontSize: 12, color: "#6B7280", marginLeft: 6 }}>(min {item.reorderLevel})</span>
               </td>
               <td>
-                <div style={{ display: "flex", gap: 6 }}>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                   {canManage && <button onClick={() => openEdit(item)}>Edit</button>}
+                  <button
+                    onClick={() => setVariantItem(item)}
+                    style={{ background: "#F3E8FF", color: "#581C87", borderColor: "#D8B4FE" }}
+                  >
+                    Sizes
+                  </button>
                   <button onClick={() => openDetails(item.id)} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
                     <Cpu size={14} /> {item.type === "ASSET" ? `Serials (${item._count?.assets ?? 0})` : "Details"}
                   </button>
@@ -326,7 +334,17 @@ export default function CataloguePage() {
         </tbody>
       </table>
 
-      {/* Edit Item Popup Modal */}
+      {variantItem && (
+        <VariantMatrixModal
+          itemId={variantItem.id}
+          itemSku={variantItem.sku}
+          itemName={variantItem.name}
+          canManage={canManage}
+          onClose={() => setVariantItem(null)}
+          onUpdated={loadData}
+        />
+      )}
+
       {editingItem && (
         <AppModal
           title={`Edit Item — ${editingItem.sku}`}
@@ -372,7 +390,6 @@ export default function CataloguePage() {
         </AppModal>
       )}
 
-      {/* Details & Serialized Assets Popup Modal */}
       {selectedAssetItem && (
         <AppModal
           title={`${selectedAssetItem.name} (${selectedAssetItem.sku})`}
@@ -412,14 +429,7 @@ export default function CataloguePage() {
 
               <table>
                 <thead>
-                  <tr>
-                    <th>Asset Tag</th>
-                    <th>Serial #</th>
-                    <th>Condition</th>
-                    <th>Status</th>
-                    <th>Holder</th>
-                    {canManage && <th>Change Status</th>}
-                  </tr>
+                  <tr><th>Asset Tag</th><th>Serial #</th><th>Condition</th><th>Status</th><th>Holder</th>{canManage && <th>Change Status</th>}</tr>
                 </thead>
                 <tbody>
                   {selectedAssetItem.assets?.map((a) => (

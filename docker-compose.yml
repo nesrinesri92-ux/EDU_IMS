@@ -8,7 +8,7 @@ services:
       POSTGRES_PASSWORD: inventory_secret_2026
       POSTGRES_DB: inventory_db
     ports:
-      - "5434:5432"
+      - "5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -29,13 +29,32 @@ services:
     environment:
       PORT: 4000
       NODE_ENV: production
+      COOKIE_SECURE: "true"
       DATABASE_URL: postgresql://inventory:inventory_secret_2026@db:5432/inventory_db?schema=public
       JWT_SECRET: university-inventory-super-secret-jwt-key-2026
-    ports:
-      - "4000:4000"
+    expose:
+      - "4000"
     volumes:
       - uploads_data:/app/server/uploads
+      - backups_data:/app/backups
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: university_inventory_https
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "443:443"
+      - "80:80"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
 
 volumes:
   pgdata:
   uploads_data:
+  backups_data:
+  caddy_data:
+  caddy_config:

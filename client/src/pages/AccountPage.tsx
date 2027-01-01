@@ -40,8 +40,7 @@ export default function AccountPage() {
     score <= 2 ? "#E74C3C" : score === 3 ? "#E67E22" : score === 4 ? "#1A73E8" : "#1E8449";
   const passwordsMatch = newPassword.length > 0 && newPassword === confirmPassword;
 
-  
-
+ 
 
   const saveProfile = async (e: FormEvent) => {
     e.preventDefault();

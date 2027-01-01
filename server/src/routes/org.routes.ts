@@ -51,7 +51,7 @@ router.patch("/branding", requireRoles(Role.ADMIN), async (req, res, next) => {
     if (prevLogo?.value && prevLogo.value !== nextLogo) {
       removeStoredImageIfLocal(prevLogo.value);
     }
-
+ 
     await prisma.$transaction([
       prisma.systemSetting.upsert({
         where: { key: "UNIVERSITY_NAME" },

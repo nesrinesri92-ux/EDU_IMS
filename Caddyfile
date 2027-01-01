@@ -1,0 +1,6 @@
+# Automatic internal HTTPS certificate for Campus LAN & localhost
+# Add your server's LAN IP (e.g., https://192.168.1.50) if accessed from other campus PCs/phones
+https://localhost, https://127.0.0.1 {
+    tls internal
+    reverse_proxy app:4000
+}

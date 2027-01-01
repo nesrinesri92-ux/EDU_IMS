@@ -97,7 +97,7 @@ router.post("/login", async (req, res, next) => {
       const minsLeft = Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60000);
       throw new AppError(423, `Account locked after failed attempts. Try again in ${minsLeft} minute(s).`);
     }
-
+ 
     const valid = verifyPassword(password, user.passwordHash);
     if (!valid) {
       const attempts = user.failedLoginAttempts + 1;
@@ -137,7 +137,7 @@ router.post("/login", async (req, res, next) => {
     res.cookie(AUTH_COOKIE_NAME, token, {
       httpOnly: true,
       sameSite: "lax",
-      secure: false,
+      secure: process.env.COOKIE_SECURE === "true",
       maxAge: 8 * 60 * 60 * 1000,
     });
 

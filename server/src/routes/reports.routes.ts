@@ -10,7 +10,7 @@ import { prisma } from "../lib/prisma.js";
 import { recordAudit } from "../lib/audit.js";
 import { AppError } from "../lib/errors.js";
 import { requireAuth, requireRoles } from "../middleware/auth.middleware.js";
-
+import { computeSlaStatus } from "../services/sla.service.js";
 const router = Router();
 router.use(requireAuth);
 
@@ -50,6 +50,44 @@ router.get("/dashboard", async (req, res, next) => {
 
     const months = buildLast6Months();
 
+    const notifications: Array<{
+      id: string;
+      title: string;
+      detail: string;
+      targetTab:
+        | "requests"
+        | "procurement"
+        | "catalogue"
+        | "assets"
+        | "maintenance"
+        | "finance"
+        | "supplierPortal";
+      severity: "info" | "warning";
+    }> = [];
+
+// Notify respective College/Dept when a pooled distribution batch is ready/distributed
+    const recentBatches = await prisma.requisitionBatch.findMany({
+      where: { status: { in: ["MODEL_21_APPROVED", "DISTRIBUTED"] } },
+      include: { item: { select: { name: true } }, allocations: true },
+      orderBy: { createdAt: "desc" },
+      take: 10,
+    });
+    for (const b of recentBatches) {
+      const match = b.allocations.find(
+        (a) =>
+          (user.role === Role.COLLEGE_APPROVER && a.targetCollegeId === user.collegeId) ||
+          (user.role === Role.DEPT_HEAD && a.targetDepartmentId === user.departmentId)
+      );
+      if (match) {
+        notifications.push({
+          id: `dist-${b.id}-${match.unitCode}`,
+          title: `Distribution Available: ${match.allocatedQty}x ${b.item.name}`,
+          detail: `Batch ${b.batchNumber} (${b.voucherModel}) allocated to ${match.unitName}.`,
+          targetTab: "requests", // Or add "distribution" to DashboardTarget union
+          severity: "info",
+        });
+      }
+    }
     // ==================== 1. SUPPLIER DASHBOARD ====================
     if (user.role === Role.SUPPLIER) {
       const supplierVisibleStatuses: PurchaseOrderStatus[] = [
@@ -320,14 +358,6 @@ router.get("/dashboard", async (req, res, next) => {
       scopedRequests = allRequests.filter((r) => !hiddenUnapproved.includes(r.status));
     }
 
-    const notifications: Array<{
-      id: string;
-      title: string;
-      detail: string;
-      targetTab: "requests" | "procurement" | "catalogue" | "assets" | "maintenance" | "finance";
-      severity: "info" | "warning";
-    }> = [];
-
     if (user.role === Role.DEPT_HEAD && user.departmentId) {
       for (const r of scopedRequests.filter((x) => x.status === RequestStatus.PENDING_DEPT_HEAD)) {
         notifications.push({
@@ -353,6 +383,18 @@ router.get("/dashboard", async (req, res, next) => {
     }
 
     if (user.role === Role.UNIVERSITY_APPROVER) {
+      for (const r of allRequests) {
+  const sla = computeSlaStatus({ sinceDate: r.submittedAt, status: r.status });
+  if (sla.isOverdue && (user.role === Role.UNIVERSITY_APPROVER || user.role === Role.ADMIN)) {
+    notifications.push({
+      id: `sla-${r.id}`,
+      title: `OVERDUE (${sla.hoursElapsed}h): ${r.requestNumber}`,
+      detail: `Stuck in ${r.status} for ${sla.hoursOverdue}h past 48h SLA.`,
+      targetTab: "requests",
+      severity: "warning",
+    });
+  }
+}
       for (const r of scopedRequests.filter((x) => x.status === RequestStatus.PENDING_UNIVERSITY)) {
         notifications.push({
           id: `req-${r.id}`,
@@ -385,6 +427,7 @@ router.get("/dashboard", async (req, res, next) => {
           severity: "warning",
         });
       }
+      
     }
 
     if (user.role === Role.FINANCE) {

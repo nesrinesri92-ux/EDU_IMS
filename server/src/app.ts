@@ -23,6 +23,9 @@ import maintenanceRoutes from "./routes/maintenance.routes.js";
 import { UPLOADS_ROOT } from "./services/upload.service.js";
 import distributionRoutes from "./routes/distribution.routes.js";
 import efyBudgetRoutes from "./routes/efyBudgets.routes.js";
+import notificationRoutes from "./routes/notifications.routes.js";
+import variantRoutes from "./routes/variants.routes.js";
+import backupRoutes from "./routes/backups.routes.js";
 const app = express();
 
 // 1. Core parsers & security MUST come BEFORE all routes
@@ -41,7 +44,9 @@ app.use(
 app.use(cors({ origin: "http://localhost:5173", credentials: true }));
 app.use(express.json());
 app.use(cookieParser());
-
+app.use("/api/notifications", notificationRoutes);
+app.use("/api/variants", variantRoutes);
+app.use("/api/admin/backups", backupRoutes);
 // 2. Health check
 app.get("/api/health", async (_req, res) => {
   try {

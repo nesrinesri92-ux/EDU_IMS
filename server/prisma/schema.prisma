@@ -212,6 +212,7 @@ model User {
   supplierId          String?
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
+    notificationReads NotificationRead[]
 createdBatches          RequisitionBatch[]       @relation("BatchCreator")
   efyAllocationsCreated   EfyBudgetAllocation[]    @relation("EfyBudgetActor")
   college             College?            @relation(fields: [collegeId], references: [id], onDelete: SetNull)
@@ -234,6 +235,7 @@ procurementReceiptChecks PurchaseOrder[] @relation("POProcurementVerify")
   responsibleMaintenance MaintenanceRecord[] @relation("MaintenanceResponsible")
   budgetTransactions     BudgetTransaction[] @relation("BudgetActor")
   orderMessages          OrderMessage[]      @relation("MessageSender")
+
 }
 
 // ==================== CATALOGUE & ASSETS ====================
@@ -280,6 +282,7 @@ model Item {
   color           String?                 // e.g. "Navy Blue", "White", "Black"
   brandOrMaterial String?                 // e.g. "100% Cotton Twill", "Genuine Leather"
   specifications  String?                 // Full technical specs / care info
+  variants          ItemVariant[]
 }
 
 model Asset {
@@ -773,4 +776,34 @@ model EfyBudgetAllocation {
 
   @@unique([unitKey, fiscalYearEFY])
   @@index([fiscalYearEFY, unitLevel])
+}
+// ==================== v10.0 PERSISTENT NOTIFICATIONS & ITEM VARIANTS ====================
+
+model NotificationRead {
+  id              String   @id @default(cuid())
+  userId          String
+  notificationKey String
+  readAt          DateTime @default(now())
+
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, notificationKey])
+  @@index([userId])
+}
+
+model ItemVariant {
+  id           String   @id @default(cuid())
+  itemId       String
+  variantSku   String   @unique
+  size         String   @default("")
+  color        String   @default("")
+  currentStock Int      @default(0)
+  reorderLevel Int      @default(2)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  item         Item     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@unique([itemId, size, color])
+  @@index([itemId])
 }

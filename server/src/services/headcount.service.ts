@@ -2,8 +2,8 @@ import { OrgUnitLevel, Role } from "../generated/prisma/client.js";
 import { AppError } from "../lib/errors.js";
 
 /**
- * Represents one unit's OWN directly registered staff & student counts.
- * Never store rolled-up sums in a unit's own row — roll-ups are computed live!
+ * One organizational unit's OWN directly registered staff & student counts.
+ * Never store rolled-up sums in a unit's own row — roll-ups are always computed live!
  */
 export interface HeadcountNumbers {
   academicStaffCount: number;
@@ -12,9 +12,7 @@ export interface HeadcountNumbers {
   studentCount: number;
   postgradCount: number;
   otherEmployeeCount: number;
-  /** Convenience sum of all employees (excluding students) */
   totalStaff: number;
-  /** Convenience sum of undergraduate + postgraduate students */
   totalStudents: number;
 }
 
@@ -56,30 +54,21 @@ export interface CollegeRollupView {
   code: string;
   name: string;
   collegeId: string | null;
-  /** Staff registered DIRECTLY at the College office (Dean, College Admin, etc.) */
   own: HeadcountNumbers;
-  /** Sum of ALL departments belonging to this college */
   fromDepartments: HeadcountNumbers;
-  /** College Own + Sum of its Departments (zero double-counting) */
   grandTotal: HeadcountNumbers;
-  /** Each department listed separately so the College sees own vs depts clearly */
   departments: DepartmentRollupView[];
 }
 
 export interface UniversityHierarchyView {
-  /** Staff registered DIRECTLY at Central University (VP, Central Store, Finance, etc.) */
   universityOwn: HeadcountNumbers;
-  /** Sum of all Colleges' OWN office staff (excluding departments) */
   fromCollegesOwn: HeadcountNumbers;
-  /** Sum of all Departments' staff & students */
   fromDepartments: HeadcountNumbers;
-  /** Whole University Total = universityOwn + fromCollegesOwn + fromDepartments */
   grandTotal: HeadcountNumbers;
   universityUnitId: string | null;
   colleges: CollegeRollupView[];
 }
 
-/** Creates a zeroed HeadcountNumbers object */
 export function zeroCounts(): HeadcountNumbers {
   return {
     academicStaffCount: 0,
@@ -93,7 +82,6 @@ export function zeroCounts(): HeadcountNumbers {
   };
 }
 
-/** Enriches raw counts with totalStaff and totalStudents */
 export function toHeadcountNumbers(raw?: Partial<RawHeadcount> | null): HeadcountNumbers {
   const academic = raw?.academicStaffCount ?? 0;
   const lab = raw?.labAssistantCount ?? 0;
@@ -114,7 +102,6 @@ export function toHeadcountNumbers(raw?: Partial<RawHeadcount> | null): Headcoun
   };
 }
 
-/** Adds two HeadcountNumbers objects cleanly (pure function) */
 export function addCounts(a: HeadcountNumbers, b: HeadcountNumbers): HeadcountNumbers {
   return toHeadcountNumbers({
     academicStaffCount: a.academicStaffCount + b.academicStaffCount,
@@ -126,13 +113,6 @@ export function addCounts(a: HeadcountNumbers, b: HeadcountNumbers): HeadcountNu
   });
 }
 
-/**
- * Builds the exact 3-tier University → College → Department roll-up.
- * Guarantees ZERO double-counting:
- *   - Department total  = department.own
- *   - College grandTotal = college.own + SUM(its departments.own)
- *   - University grandTotal = university.own + SUM(colleges.own) + SUM(departments.own)
- */
 export function computeHierarchyHeadcounts(
   rows: OrgUnitHeadcountRow[]
 ): UniversityHierarchyView {
@@ -152,7 +132,6 @@ export function computeHierarchyHeadcounts(
     const colOwn = toHeadcountNumbers(col.own);
     fromCollegesOwn = addCounts(fromCollegesOwn, colOwn);
 
-    // Find only the departments belonging to THIS college
     const childDepts: DepartmentRollupView[] = deptRows
       .filter((d) => d.collegeId && col.collegeId && d.collegeId === col.collegeId)
       .map((d) => ({
@@ -166,7 +145,6 @@ export function computeHierarchyHeadcounts(
         verifiedBy: d.verifiedBy,
       }));
 
-    // Roll up department counts separately from College's OWN staff
     const fromDepts = childDepts.reduce(
       (acc, d) => addCounts(acc, d.own),
       zeroCounts()
@@ -185,7 +163,6 @@ export function computeHierarchyHeadcounts(
     };
   });
 
-  // Grand total = Central University OWN + All Colleges OWN + All Departments OWN
   const grandTotal = addCounts(
     universityOwn,
     addCounts(fromCollegesOwn, fromDepartmentsAll)
@@ -202,17 +179,20 @@ export function computeHierarchyHeadcounts(
 }
 
 /**
- * STRICT WRITE GUARD:
- * Each organizational level can register/edit ONLY its OWN staff & students:
- *  - DEPT_HEAD           -> ONLY their own DEPARTMENT
- *  - COLLEGE_APPROVER    -> ONLY their own COLLEGE's own staff (NOT departments!)
- *  - UNIVERSITY_APPROVER -> ONLY Central UNIVERSITY's own staff (NOT colleges/depts!)
- *  - ADMIN               -> Central UNIVERSITY own staff
+ * Edit permissions:
+ *  - DEPT_HEAD           -> ONLY their own department
+ *  - COLLEGE_APPROVER    -> ONLY their own college-level staff
+ *  - UNIVERSITY_APPROVER -> ONLY central university-level staff
+ *  - ADMIN               -> can enter/seed any unit during system onboarding
  */
 export function assertCanEditUnitHeadcount(
   actor: { role: Role; collegeId: string | null; departmentId: string | null },
   target: { unitLevel: OrgUnitLevel; collegeId: string | null; departmentId: string | null }
 ) {
+  if (actor.role === Role.ADMIN) {
+    return;
+  }
+
   if (actor.role === Role.DEPT_HEAD) {
     if (
       target.unitLevel !== OrgUnitLevel.DEPARTMENT ||
@@ -241,7 +221,7 @@ export function assertCanEditUnitHeadcount(
     return;
   }
 
-  if (actor.role === Role.UNIVERSITY_APPROVER || actor.role === Role.ADMIN) {
+  if (actor.role === Role.UNIVERSITY_APPROVER) {
     if (target.unitLevel !== OrgUnitLevel.UNIVERSITY) {
       throw new AppError(
         403,
@@ -254,13 +234,6 @@ export function assertCanEditUnitHeadcount(
   throw new AppError(403, "You do not have permission to register staff or student counts.");
 }
 
-/**
- * STRICT READ FILTER:
- * Each level sees ONLY what belongs to its own organizational boundary:
- *  - DEPT_HEAD / STAFF -> ONLY their own Department (University & other colleges hidden)
- *  - COLLEGE_APPROVER  -> ONLY their own College (own staff + each child dept separately)
- *  - University-wide roles (UNIVERSITY_APPROVER, ADMIN, FINANCE, PROCUREMENT, STORE_KEEPER) -> Full view
- */
 export function filterVisibleHierarchy(
   full: UniversityHierarchyView,
   actor: { role: Role; collegeId: string | null; departmentId: string | null }
